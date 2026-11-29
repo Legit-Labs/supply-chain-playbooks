@@ -29,6 +29,30 @@ Each playbook produces:
 
 ## Compromises
 
+### PolinRider (DPRK) — Poisoned GitHub Repositories and Hijacked npm Packages (February 2025 – November 2026, ongoing)
+
+A North Korea-linked campaign, run alongside Contagious Interview, that uses stolen
+developer GitHub access to **rewrite existing commits and force-push a loader into
+repositories** (at least 7,609 repos / 2,330 accounts per Apiiro). The loader hides
+after 100+ tabs on the last line of a build config, in an extensionless `init` or
+`api.js` behind a `"node api.js && …"` build hook, in a fake font run by a hidden
+`.vscode/tasks.json` folder-open task, or in a planted Python `utils` module /
+`conftest.py`. It reads its C2 address from Ethereum (or TRON/Aptos/BSC) and fetches
+`/0x/cls` and `/0x/ls` over plain HTTP on port 443. Related npm waves: 9 `itsa-*`
+versions (May 2025) and 10 versions of 9 CDMBase-family packages (2026-11-03/04),
+all removed from npm.
+
+- [Playbook](polinrider_supply_chain/playbook.md): code-search sweep; a mirror-clone
+  scan of every branch, tag and pull-request head with `git grep` (padded-loader,
+  marker, build-hook, Python and TypeScript loader, folder-open task and propagation
+  artifact checks — nothing is checked out or run); loader history with `git log -S/-G`;
+  force-pushes from the activity API and PR timelines, with each force-pushed-away
+  commit fetched by SHA and scanned; CI runs on infected commits; npm lock files;
+  egress; workstation checks; and verdict rules for evidence review. Dry-run on public
+  repositories with the Python loader, the JS loader in pull-request heads, and
+  `octocat/Hello-World` (4,134 PR refs, one with a fake-font task), plus a
+  force-pushed AsyncAPI commit as the positive control
+
 ### Drupal Core Installer Takeover — CVE-2026-132165 / SA-CORE-2026-017 and CVE-2026-136716 / SA-CORE-2026-019 (November 18 and 25, 2026)
 
 Under specific conditions an anonymous attacker can use Drupal's installer,
