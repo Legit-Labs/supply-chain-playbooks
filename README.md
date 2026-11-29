@@ -33,7 +33,8 @@ Each playbook produces:
 
 A North Korea-linked campaign, run alongside Contagious Interview, that uses stolen
 developer GitHub access to **rewrite existing commits and force-push a loader into
-repositories** (at least 7,609 repos / 2,330 accounts per Apiiro). The loader hides
+repositories** (2,417 repos under 1,219 owners by July 2026 per OpenSourceMalware,
+with hundreds more found by StepSecurity and SafeDep in November). The loader hides
 after 100+ tabs on the last line of a build config, in an extensionless `init` or
 `api.js` behind a `"node api.js && …"` build hook, in a fake font run by a hidden
 `.vscode/tasks.json` folder-open task, or in a planted Python `utils` module /
