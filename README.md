@@ -29,6 +29,33 @@ Each playbook produces:
 
 ## Compromises
 
+### DevGating — 8 malicious PyPI packages unlock a .pth loader only inside real `requests` projects (September 25 – December 2026, ongoing)
+
+Four waves of lure-and-helper package pairs, each half published from a separate
+throwaway account: `webreader` + `pafer`, `resion` + `pafex` (removed),
+`colook` + `basic-crypt` and `mailreader` + `confext` (still live on 4 Dec 2026).
+Importing the front package decrypts the next stage only if a module that
+`requests` loads is already in `sys.modules`, so sandboxes see nothing. It then
+drops `py_abi2-log.pth` + `py_log2/` (or a tampered setuptools
+`distutils-precedence.pth` / `_distutils_hack/`), which runs on every Python start,
+survives `pip uninstall`, and executes operator code fetched from an npoint.io JSON
+bin or a Supabase edge function, from a memfd on Linux. Research by Island.
+
+- [Playbook](devgating_supply_chain/playbook.md): org-wide discovery of the eight
+  names with file-type classification, CI log scan since 25 Sep with a
+  name-plus-version pattern that excludes look-alikes, shell-only host / image /
+  cache check that tells the loader apart from setuptools' own
+  `distutils-precedence.pth`, blast radius for an arbitrary-code loader, and
+  ordered remediation. Includes `basic-crypt` 1.5.4 (macOS arm64, 30 Nov), which is
+  not in Island's report. Dry-run: the installer-line pattern on 18 log lines (11
+  pip / uv / poetry forms matched; `mailreader-ng`, `xconfext`, `webreader2`,
+  imports excluded), the `distutils-precedence.pth` check against three real
+  setuptools copies and one tampered file, and an end-to-end run in an isolated
+  Docker container with the real wheels installed (never imported) plus inert
+  loader fixtures and a benign memfd control, all with the expected result
+
+---
+
 ### PolinRider (DPRK) — Poisoned GitHub Repositories and Hijacked npm Packages (February 2025 – November 2026, ongoing)
 
 A North Korea-linked campaign, run alongside Contagious Interview, that uses stolen
