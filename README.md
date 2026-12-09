@@ -29,6 +29,30 @@ Each playbook produces:
 
 ## Compromises
 
+### ExtendThemes — poisoned notification feeds in 8 WordPress plugins (Kubio and others) plant hidden administrators (December 5–6, 2026)
+
+Someone took control of the remote notification feeds behind eight ExtendThemes
+WordPress plugins (Kubio, Colibri Page Builder, Mesmerize / One Page Express /
+Materialis Companion, SiteLeads, iConvert Email Marketer, iConvert Promoter; about
+225,000 installs). The plugins print the feed's `message` into wp-admin unescaped, so
+a poisoned notice ran JavaScript in any administrator's browser. The script created
+administrators with random names, uploaded a fake "WP Object Cache Extension" plugin
+(`wp-object-cache-ext`) that adds a hidden administrator, wrote a must-use file that
+hides it, and sent the credentials and login URL to `kiingxross[.]com`. Exploitation
+was confirmed through Kubio. Each plugin is fixed in its `.1` release (Kubio
+2.9.5.1). No plugin code was malicious, so nothing shows in CI logs, and the evidence
+lives in each site's database and filesystem.
+
+- [Playbook](extendthemes_supply_chain/playbook.md): discovery across Composer
+  (`wpackagist-plugin/*`), images and provisioning scripts, and running sites; a check
+  for a cached poisoned notice; access-log sequence (`/wp-admin/x` → `user-new.php` →
+  plugin upload → `cache-rebuild.php`); a read-only per-site check that reads
+  administrators straight from the database with the query WordPress.org ships in the
+  fixed releases; impact assessment; and cleanup with credential rotation. Dry-run:
+  access-log patterns against matching and lookalike requests; repo search against a
+  real org with a positive control (surfaced the code-search rate limit). The per-site
+  PHP check has not been run against a live site.
+
 ### DevGating — 8 malicious PyPI packages unlock a .pth loader only inside real `requests` projects (September 25 – December 2026, ongoing)
 
 Four waves of lure-and-helper package pairs, each half published from a separate
