@@ -106,7 +106,12 @@ Lock files do not help here. The attack needed no new release: it used the versi
 - **Hashes will not help.** The must-use file is encrypted per site, so every copy differs. Hunt by path and behavior.
 - **Grep for the plugin slugs, never for `extendthemes` or `colibri` alone.** Theme names and marketing copy match those words without the plugin being present.
 - **GitHub code search is rate-limited to about 10 requests a minute.** Phase 1b runs 32 queries. Without the `sleep`, a dry-run hit `HTTP 403: API rate limit exceeded` partway through, and the Python parser then fails on the error text. A failed query is not a zero-hit query, so re-run any slug whose output was an error.
-- **The per-site check script has not been dry-run** against a live WordPress install. Its admin query is lifted from the code WordPress.org ships in the fixed releases. Report any errors you hit back here.
+- **Do not hard-code `/var/www/html/wp-content`.** The first draft of this playbook did, and it would report a Bedrock site (`web/app/plugins`) or a moved content folder as clean. Find `wp-load.php` and let the script resolve the folders.
+- **A plugin's version is in its main file, not the first `Version:` line in the folder.** Helper files can carry their own `Version:` comment. The script reads only the file with a `Plugin Name:` header. A test fixture with a decoy helper file proved the difference.
+- **The legacy plugins' cache key follows the active theme** (`<theme>_notifications`). If the theme was switched since, the old key is missed by a lookup on the current theme name. The script matches every `*_notifications` transient instead.
+- **Multisite keeps a separate options table per site** (`wp_2_options`, …), so a poisoned notice can sit on a subsite only. The script checks every site's table and reads subsite-only administrators (`wp_<id>_capabilities`).
+- **A persistent object cache (Redis/Memcached) can hold transients outside the database.** The script warns when `object-cache.php` is present. Flush the cache after updating the plugin.
+- **Running WordPress normally runs the backdoor too.** WP-CLI and any full WordPress load execute must-use plugins, including the hiding code. The script uses `SHORTINIT` to avoid that. A test must-use file that prints a marker fired on a full load and never during the check.
 
 ---
 
@@ -153,24 +158,17 @@ gh search code "filename:readme.txt \"Stable tag\" kubio" --owner "$ORG" --json 
 
 **1c. Running sites. Most deployments are found only here.**
 
-Plugins installed through the admin UI appear in no repo. List every WordPress workload, then ask each one directly:
+Plugins installed through the admin UI appear in no repo. List every WordPress workload, then find each site's root, the folder that holds `wp-load.php`. Do not assume `/var/www/html`: Bitnami uses `/opt/bitnami/wordpress`, Bedrock puts WordPress in `web/wp` and plugins in `web/app/plugins`, and any site can move its content folder in `wp-config.php`.
 
 ```bash
 kubectl get pods -A -o jsonpath='{range .items[*]}{.metadata.namespace}{"\t"}{.metadata.name}{"\t"}{range .spec.containers[*]}{.image}{" "}{end}{"\n"}{end}' \
   | grep -i wordpress | tee "$LOG_DIR/wp-pods.txt"
 
-# For each pod: which of the eight plugins are on disk, and at what version
-kubectl exec -n <ns> <pod> -- sh -c '
-  for d in /var/www/html/wp-content/plugins/*/; do
-    s=$(basename "$d")
-    echo "$s" | grep -qxE "'"$SLUGS"'" || continue
-    v=$(grep -m1 -iE "^[ *]*Version:" "$d"/*.php 2>/dev/null | head -1 | sed -E "s/.*Version:[[:space:]]*//")
-    echo "$s $v"
-  done'
-# With WP-CLI: kubectl exec -n <ns> <pod> -- wp plugin list --allow-root --fields=name,status,version | grep -E "$SLUGS"
+# For each pod: where is WordPress?
+kubectl exec -n <ns> <pod> -- sh -c 'find / -name wp-load.php -not -path "/proc/*" -not -path "/sys/*" 2>/dev/null'
 ```
 
-Do the same for VMs, managed hosting and agency-run sites. Read the version off disk on each one, not from the image tag or the repo.
+Then run the check script from Phase 3 on each root. Its first section lists which of the eight plugins are installed and at what version. It reads the version from each plugin's main file (the one with the `Plugin Name:` header) and resolves the plugins folder from the site's own configuration. Do the same for VMs, managed hosting and agency-run sites. Read the version on the running site, not from the image tag or the repo.
 
 Classify each hit:
 
@@ -181,23 +179,9 @@ Classify each hit:
 
 ---
 
-## Phase 2 — Was an Administrator Exposed?
+## Phase 2 — Access Logs: Did the Payload Run?
 
-For each site with an affected version after `$SINCE`, establish whether the poisoned notice reached an admin.
-
-```bash
-# Is a poisoned notice cached right now? (affected plugin still installed)
-kubectl exec -n <ns> <pod> -- wp transient list --allow-root --fields=name 2>/dev/null | grep -i notifications
-kubectl exec -n <ns> <pod> -- wp eval --allow-root '
-  foreach (["kubio_remote_notifications", get_template()."_notifications"] as $k) {
-    $v = get_transient($k);
-    echo $k, ": ", ($v === false ? "not set" : (stripos(maybe_serialize($v), "kiingxross.com") !== false ? "POISONED" : "clean")), "\n";
-  }'
-```
-
-`POISONED` means any admin who opens the dashboard runs the payload. **Update the plugin before anyone logs in** (Phase 5), then run Phase 3.
-
-Then check the access logs for the render signature and the follow-up sequence:
+For each site with an affected version after `$SINCE`, look for the render signature and the follow-up sequence:
 
 ```bash
 # Render signature: the broken image
@@ -215,78 +199,48 @@ A `cache-rebuild.php` request is close to proof of compromise. Treat the site as
 
 ---
 
-## Phase 3 — Per-Site Compromise Check (read-only)
+## Phase 3 — Per-Site Compromise Check (read-only script)
 
-Run this on **every site that ran an affected version after `$SINCE`**, even if Phase 2 was clean. Logs rotate, and the backdoor is built to be quiet.
+Run [`extendthemes-check.php`](extendthemes-check.php) on **every site that ran an affected version after `$SINCE`**, even if Phase 2 was clean. Logs rotate, and the backdoor is built to be quiet.
 
-**3a. Filesystem**
+What the script does:
 
-```bash
-kubectl exec -n <ns> <pod> -- sh -c '
-  cd /var/www/html/wp-content
-  ls -la plugins/wp-object-cache-ext/ 2>/dev/null && echo "IOC: fake plugin folder present"
-  ls -la mu-plugins/class-wp-query-filter-*.php 2>/dev/null && echo "IOC: must-use backdoor present"
-  echo "--- all must-use plugins (review every file you did not put there):"
-  ls -la mu-plugins/ 2>/dev/null
-  echo "--- PHP files changed since the window started:"
-  find . -name "*.php" -newermt "2026-12-05" -not -path "./cache/*" 2>/dev/null | head -50'
-```
-
-The must-use file may not use the `class-wp-query-filter-` name, and its timestamp is faked. **Review every file in `mu-plugins/`.** Most sites have none or only ones your host installed.
-
-**3b. Database: administrators, read directly**
-
-Save this as `extendthemes-check.php`. The admin query is the one WordPress.org ships in the fixed releases. It reads the users table through `$wpdb`, which the backdoor's user-query filter does not affect.
-
-```php
-<?php
-// Read-only. Run with: wp eval-file extendthemes-check.php --allow-root
-global $wpdb;
-$caps = $wpdb->esc_like( $wpdb->base_prefix ) . '%capabilities';
-$admin = '%' . $wpdb->esc_like( '"administrator"' ) . '%';
-
-// 1. Accounts matching the payload's pattern (WordPress.org's own query)
-$suspect = $wpdb->get_results( $wpdb->prepare(
-  "SELECT DISTINCT u.ID, u.user_login, u.user_email, u.user_registered
-   FROM {$wpdb->users} u JOIN {$wpdb->usermeta} m ON m.user_id = u.ID
-   WHERE m.meta_key LIKE %s AND m.meta_value LIKE %s
-   AND ( ( SUBSTRING_INDEX(u.user_email,'@',-1) IN ('gmail.com','outlook.com','yahoo.com','icloud.com')
-           AND CHAR_LENGTH(u.user_login) BETWEEN 6 AND 9
-           AND SUBSTRING_INDEX(u.user_email,'@',1) = CONCAT(u.user_login, RIGHT(SUBSTRING_INDEX(u.user_email,'@',1),2))
-           AND RIGHT(SUBSTRING_INDEX(u.user_email,'@',1),2) REGEXP '^[0-9][0-9]$' )
-         OR u.user_email = %s )
-   ORDER BY u.user_registered DESC", $caps, $admin, 'handler24@wordpress.org' ), ARRAY_A );
-echo "== Accounts matching the attack pattern: " . count( $suspect ) . "\n";
-foreach ( $suspect as $r ) echo "  SUSPECT  {$r['ID']}  {$r['user_login']}  {$r['user_email']}  {$r['user_registered']}\n";
-
-// 2. Every administrator, so a human can spot anything the pattern misses
-//    (hidden admin variants: service-like names, @example.com / @wp-mail.org / @site-admin.net, backdated)
-$all = $wpdb->get_results( $wpdb->prepare(
-  "SELECT DISTINCT u.ID, u.user_login, u.user_email, u.user_registered
-   FROM {$wpdb->users} u JOIN {$wpdb->usermeta} m ON m.user_id = u.ID
-   WHERE m.meta_key LIKE %s AND m.meta_value LIKE %s ORDER BY u.ID", $caps, $admin ), ARRAY_A );
-echo "== All administrators (direct DB read): " . count( $all ) . "\n";
-foreach ( $all as $r ) echo "  {$r['ID']}  {$r['user_login']}  {$r['user_email']}  {$r['user_registered']}\n";
-
-// 3. Hidden-admin credential option reported by Ostorlab/GBHackers (secondary source)
-$opts = $wpdb->get_col( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE '\\_wp\\_%\\_hd'" );
-echo "== Options matching _wp_<hex>_hd: " . ( $opts ? implode( ', ', $opts ) : 'none' ) . "\n";
-
-// 4. Poisoned notice still cached?
-foreach ( array( 'kubio_remote_notifications', get_template() . '_notifications' ) as $k ) {
-  $v = get_transient( $k );
-  echo "== Transient $k: " . ( false === $v ? 'not set' : ( false !== stripos( maybe_serialize( $v ), 'kiingxross.com' ) ? 'POISONED' : 'clean' ) ) . "\n";
-}
-```
+- **It never runs the backdoor.** It loads WordPress with `SHORTINIT`, which stops before any plugin, must-use plugin or theme code runs, so the hiding code cannot interfere with what it reads.
+- **It only reads.** It makes no writes to the database or the filesystem.
+- **It needs the PHP CLI only, not WP-CLI.** The official `wordpress` image has no WP-CLI.
+- **It checks four things:**
+  1. which of the eight plugins are installed, with their versions
+  2. the fake plugin folder, the `class-wp-query-filter-*.php` backdoor, and every must-use file with its timestamp
+  3. every administrator, read straight from the users table, with the payload's account pattern and the hidden admin flagged
+  4. a cached poisoned notice under any `*_notifications` transient, plus the `_wp_<hex>_hd` option, in every site's options table on multisite
+- **Its exit code gives the result:** `1` = indicators found, `0` = none found, `2` = wrong path.
 
 ```bash
+# Fetch it from the same commit as this playbook, or copy it from the repo
 kubectl cp extendthemes-check.php <ns>/<pod>:/tmp/extendthemes-check.php
-kubectl exec -n <ns> <pod> -- wp eval-file /tmp/extendthemes-check.php --allow-root | tee "$LOG_DIR/<site>-check.txt"
+kubectl exec -n <ns> <pod> -- php /tmp/extendthemes-check.php /var/www/html | tee "$LOG_DIR/<site>-check.txt"
+# Multisite: add the network's main domain, e.g. ... /var/www/html www.example.com
 ```
 
-Then **compare the count of "All administrators (direct DB read)" with the count on the Users screen** (Users → Administrator). A difference of one or more means something is hiding an account.
+Afterwards:
 
-**Verdict:** the site is **compromised** if any of these holds: the fake plugin folder, a `class-wp-query-filter-*.php` file or an unknown must-use file, a SUSPECT account, an administrator nobody recognizes, a `_wp_*_hd` option, or a `cache-rebuild.php` request in the logs. Go to Phase 5, step 3.
+- **Compare the administrator count it prints with the count on Users → Administrator.** A smaller number on the Users screen means something is hiding an account.
+- **Review every must-use file it lists.** The backdoor may not use the `class-wp-query-filter-` name, and its timestamp is copied from `wp-config.php`. Most sites have no must-use files, or only ones the host installed.
+- **Look for other recently changed PHP**, using the content folder the script printed:
+  ```bash
+  kubectl exec -n <ns> <pod> -- sh -c 'find <content-dir> -name "*.php" -newermt 2026-12-05 2>/dev/null | head -50'
+  ```
+
+**Verdict:** the site is **compromised** if any of these holds: the script reports `COMPROMISED`, the counts differ, an administrator nobody recognizes, an unknown must-use file, or a `cache-rebuild.php` request in the logs. Go to Phase 5, step 3. A `POISONED` cached notice on a site that shows no other sign means the payload is waiting for the next admin login. Update the plugin before anyone logs in.
+
+**How the script was tested:** it ran in WordPress Playground (WordPress 7.2, PHP 8.3, SQLite) against placeholder indicators. The scenarios:
+- a compromised site in the standard layout
+- the same site with the content folder moved, the way Bedrock does it
+- a clean site
+- a multisite network where the rogue admin and the poisoned notice exist only on a subsite
+- the hidden administrator removed from WordPress's own user queries by a test filter: WordPress reported 7 administrators and the script read 8
+
+It does not test MySQL-specific behavior, but it uses only portable SQL (`LIKE`) and matches the account pattern in PHP.
 
 ---
 
@@ -305,11 +259,11 @@ The payload also **sent the site's login URL to the attackers**, so a custom log
 
 ## Phase 5 — Remediation & Hardening
 
-1. **Update every affected plugin to its fixed version** (table above), or remove it. For Composer sites, bump `wpackagist-plugin/<slug>` and redeploy. For images, rebuild. Afterwards, **re-read the version on the running site** (Phase 1c).
-2. **If you cannot update right away, block the feeds** (`kubiobuilder.com/wp-json/wp/v2/notification` and `extendthemes.com/wp-json/extendthemes/v1/notifications`) at the egress firewall, or with a `pre_http_request` filter in a must-use plugin, so no new poisoned notice arrives. Then delete the cached transient: `wp transient delete kubio_remote_notifications` and `wp transient delete $(wp eval 'echo get_template();')_notifications`. Better still, deactivate the plugin until it is updated.
+1. **Update every affected plugin to its fixed version** (table above), or remove it. For Composer sites, bump `wpackagist-plugin/<slug>` and redeploy. For images, rebuild. Afterwards, **re-read the version on the running site** (the script's first section).
+2. **If you cannot update right away, block the feeds** (`kubiobuilder.com/wp-json/wp/v2/notification` and `extendthemes.com/wp-json/extendthemes/v1/notifications`) at the egress firewall, or with a `pre_http_request` filter in a must-use plugin, so no new poisoned notice arrives. Then delete the cached notice the script reported: `wp transient delete <name> --allow-root` (add `--url=<subsite>` on multisite). Without WP-CLI, updating the plugin also works, because the fixed releases delete a cached notice that contains `kiingxross.com`. Better still, deactivate the plugin until it is updated.
 3. **On a compromised site** (Phase 3 verdict):
-   - Delete the folder `wp-content/plugins/wp-object-cache-ext/` and every must-use file you cannot account for.
-   - Delete the rogue accounts by ID, attributing their content to a real user: `wp user delete <ID> --reassign=<real-admin-ID> --allow-root`. Re-run 3b afterwards to confirm they are gone from the database, not just from the screen.
+   - Delete the folder `wp-object-cache-ext/` in the plugins folder, and every must-use file you cannot account for. **Remove the must-use backdoor first:** once it is gone, the hidden administrator shows up on the Users screen again.
+   - Delete the rogue accounts by ID, attributing their content to a real user: `wp user delete <ID> --reassign=<real-admin-ID> --allow-root`, or from Users once the backdoor is removed. Re-run the script afterwards to confirm they are gone from the database, not just from the screen.
    - Delete any `_wp_*_hd` options.
    - Change the passwords of all administrators, and replace the keys and salts (`wp config shuffle-salts --allow-root`) so every session is logged out.
    - Rotate everything listed in Phase 4: database password, API keys in `wp-config.php` and in plugin settings, and the workload's cloud credentials.

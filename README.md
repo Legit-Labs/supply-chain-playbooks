@@ -44,14 +44,21 @@ was confirmed through Kubio. Each plugin is fixed in its `.1` release (Kubio
 lives in each site's database and filesystem.
 
 - [Playbook](extendthemes_supply_chain/playbook.md): discovery across Composer
-  (`wpackagist-plugin/*`), images and provisioning scripts, and running sites; a check
-  for a cached poisoned notice; access-log sequence (`/wp-admin/x` → `user-new.php` →
-  plugin upload → `cache-rebuild.php`); a read-only per-site check that reads
-  administrators straight from the database with the query WordPress.org ships in the
-  fixed releases; impact assessment; and cleanup with credential rotation. Dry-run:
-  access-log patterns against matching and lookalike requests; repo search against a
-  real org with a positive control (surfaced the code-search rate limit). The per-site
-  PHP check has not been run against a live site.
+  (`wpackagist-plugin/*`), images and provisioning scripts, and running sites (any layout:
+  official image, Bitnami, Bedrock); access-log sequence (`/wp-admin/x` → `user-new.php` →
+  plugin upload → `cache-rebuild.php`); impact assessment; and cleanup with credential
+  rotation.
+- [`extendthemes-check.php`](extendthemes_supply_chain/extendthemes-check.php): read-only
+  per-site check, PHP CLI only (no WP-CLI). It loads WordPress with `SHORTINIT` so the
+  backdoor never runs. It lists the eight plugins with versions, the planted files and every
+  must-use file, every administrator read straight from the database with the payload pattern
+  and the hidden admin flagged, and cached poisoned notices and the `_wp_<hex>_hd` option in
+  every site's options table. Exit code 1/0/2. Tested in WordPress Playground against
+  placeholder indicators: standard layout, moved content folder, clean site, multisite with
+  subsite-only indicators, and an account hidden from WordPress's own user queries (WordPress
+  showed 7 admins, the script 8); files and database unchanged after a run. Also dry-run:
+  access-log patterns against matching and lookalike requests; repo search against a real org
+  with a positive control (surfaced the code-search rate limit).
 
 ### DevGating — 8 malicious PyPI packages unlock a .pth loader only inside real `requests` projects (September 25 – December 2026, ongoing)
 
