@@ -29,6 +29,29 @@ Each playbook produces:
 
 ## Compromises
 
+### NemesIIS — ASP.NET dynamic-compilation RCE in .NET Framework on IIS — CVE-2026-142748 (December 9, 2026 – ongoing)
+
+A single unauthenticated HTTP request injects code into the source ASP.NET
+generates during **dynamic compilation**, giving code execution in the IIS worker.
+CVSS 9.8, CWE-94, on CISA KEV. Affects **classic ASP.NET on .NET Framework 3.5,
+4.6.2, 4.7–4.7.2 and 4.8–4.8.1** under IIS (Windows Server 2012 → 2025); **ASP.NET
+Core is not affected**. Fixed by Microsoft's **December 8, 2026 .NET Framework
+updates**. Mass exploitation from December 9 (Huntress: 2,261 hosts by December 10):
+cryptominers, an in-memory `machineKey` stealer, GodPotato, NukeRAT and webshells.
+Stolen machine keys enable ViewState forgery **after patching**, so regenerate them.
+.NET Framework is a Windows component, so manifest scanning won't see it.
+
+- [Playbook](nemesiis_iis_aspnet_rce/playbook.md): org-wide discovery of classic
+  ASP.NET apps, Windows IIS images and IIS infrastructure-as-code (file-scoped code
+  searches plus a web-app vs desktop-app triage); per-host patch check; the legacy
+  path-handling precondition per `web.config`; exploitation review (IIS log patterns,
+  `w3wp → vbc`, file / Defender / scheduled-task artifacts, Huntress IOCs); and
+  remediation including `machineKey` regeneration. Dry-run: searches against two orgs,
+  the precondition check on 12 sample configs, and the host checks on a Windows
+  Server 2025 + IIS runner with planted evidence, 10/10 checks found
+
+---
+
 ### ExtendThemes — poisoned notification feeds in 8 WordPress plugins (Kubio and others) plant hidden administrators (December 5–6, 2026)
 
 Someone took control of the remote notification feeds behind eight ExtendThemes
