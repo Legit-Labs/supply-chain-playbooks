@@ -29,6 +29,28 @@ Each playbook produces:
 
 ## Compromises
 
+### zotero-mcp-server — hijacked maintainer account ships a macOS/Windows dropper through the project's own release workflow, PyPI 0.18.1 and GHCR images (December 10–11, 2026)
+
+With the maintainer's stolen GitHub credentials, an attacker pushed a loader
+(`_stage_once` in `zotero_mcp/cli.py`) and the tag `v0.18.1`, which ran the project's
+own `release.yml`, so **PyPI `zotero-mcp-server` 0.18.1** shipped with valid provenance.
+The loader runs on every `zotero-mcp` start (MCP clients start it each session), only
+on **macOS and Windows**, only with `~/.config/zotero-mcp/config.json` present: macOS
+gets an ad hoc–signed `MyApp` that runs AppleScript served by `adoptionsanjose[.]com`,
+Windows a loader that disables AMSI/ETW and fingerprints the host. The loader stayed on
+`main` until **03:43 UTC on December 11**, so the **0.18.2** release and the
+`ghcr.io/54yyyu/zotero-mcp` `0.18.1*`, `0.18.2*`, `0.18*` and (for 11 hours) `latest*`
+images carry the payloads. 0.18.0 is clean.
+
+- [Playbook](zotero_mcp_server/playbook.md): repo, CI-log, developer-machine and
+  container detection, with all 18 malicious GHCR digests (index and per-platform)
+  verified against the registry, the corrected git/`main` window, a warning not to run
+  `zotero-mcp` on a suspect machine, a VibeGuard MCP-inventory step, and remediation.
+  Dry-run: searches against two orgs, log patterns against sample logs (7/7, no false
+  positives), macOS host checks against planted artifacts
+
+---
+
 ### NemesIIS — ASP.NET dynamic-compilation RCE in .NET Framework on IIS — CVE-2026-142748 (December 9, 2026 – ongoing)
 
 A single unauthenticated HTTP request injects code into the source ASP.NET
