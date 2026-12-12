@@ -29,6 +29,28 @@ Each playbook produces:
 
 ## Compromises
 
+### HashiCorp CI compromise and HCP Terraform unauthorized access — HCSEC-2026-64 (December 5–11, 2026, ongoing)
+
+Two hijacked HashiCorp bot accounts pushed secret-stealing workflows to HashiCorp's
+own repositories (Vault, Packer, the AWS/Azure/Google providers) on December 5.
+HashiCorp has since verified its releases and the HashiCorp-maintained providers as
+authentic and found no evidence its release-signing key was compromised. On December 9
+it disclosed **unauthorized access within HCP Terraform** (`app.terraform.io`) and
+suspended the service; on December 11 it said a small subset of customers was impacted
+and notified directly. HCP Terraform holds customers' cloud credentials, Terraform
+state and VCS tokens.
+
+- [Playbook](hashicorp_ci_hcp_terraform/playbook.md): find HCP Terraform usage across
+  the org (`cloud` / `backend "remote"` blocks, the `tfe` provider, CI token secrets),
+  a decision point on whether HashiCorp notified you, then for notified or unconfirmed
+  organizations an inventory of what each workspace holds, rotation in order (cloud
+  credentials first, revocable at the provider while HCP Terraform is down) and
+  cloud/VCS audit-log hunting against HashiCorp's IOCs; lock-file and version pinning
+  for everyone. Dry-run: discovery searches against HashiCorp's tutorial org (true
+  positives) and a clean org
+
+---
+
 ### zotero-mcp-server — hijacked maintainer account ships a macOS/Windows dropper through the project's own release workflow, PyPI 0.18.1 and GHCR images (December 10–11, 2026)
 
 With the maintainer's stolen GitHub credentials, an attacker pushed a loader
