@@ -29,6 +29,27 @@ Each playbook produces:
 
 ## Compromises
 
+### Redis CI compromise — packages.redis.io signing key compromised and revoked (December 13–16, 2026, ongoing)
+
+An attacker used compromised GitHub tokens of two Redis engineers to push secret-dumping
+workflows to public and internal Redis repositories on December 14. Two payloads reached
+the `memtier_benchmark` `Build` environment, which held the key that signed the
+packages.redis.io APT repository. Redis now says that key "has been compromised and is
+revoked"; on December 16 it moved to separate new APT and RPM keys and re-signed every
+package. Redis also confirmed 8.4 MB of backups taken from 26 entry-level Redis Cloud
+databases. No tampered package or container image has been found so far, and Redis's
+verification of Terraform provider 2.21.0 (released during the attack) is pending.
+
+- [Playbook](redis_ci_signing_key/playbook.md): find Dockerfiles, CI jobs and scripts that
+  still fetch the old key (`packages.redis.io/gpg`, the old key ID or fingerprint) or
+  disable signature checks, find images that contain the old key, classify CI runs in
+  the 13–16 December window, check Terraform provider 2.21.0 usage and Redis Cloud
+  notices, then replace the key with a pinned fingerprint check and rebuild. Dry-run:
+  discovery against a public org with true positives, and the image check against
+  local test images
+
+---
+
 ### HashiCorp CI compromise and HCP Terraform unauthorized access — HCSEC-2026-64 (December 5–11, 2026, ongoing)
 
 Two hijacked HashiCorp bot accounts pushed secret-stealing workflows to HashiCorp's
