@@ -14,8 +14,10 @@
 | Version from image config (2a) | `php:8.3.37-apache`, `php:8.5.13-zts`, `php:8.6.1-fpm` and a custom image built `FROM php:8.4.28-fpm`, read from the registry with `docker buildx imagetools` (no pull) |
 | Exposure check (`exposure.sh`, Phase 3a) | `php:8.3.37-apache` with a PHP-backed `ErrorDocument 400` and a `virtual()` include (both found); PHP-FPM 8.4.28 with the JIT enabled, a `zh_CN.GBK` locale, `setlocale()` + `escapeshellcmd()` + `mail()` with a 5th argument, `getTransitions()` with request input, and a `charset=gb18030` DSN (all found); patched FPM 8.4.29 control |
 | In-place confirmation (`selftest.sh`, Phase 3b) | CVE-2026-128988 and CVE-2026-151070 escaping behaviour: **vulnerable on 8.4.28, correct on 8.4.29**, against a real MySQL 8.4 server whose default charset is `gb18030` |
+| `escapeshellarg()` route of CVE-2026-128988 | PHP in UTF-8, bash in `zh_CN.GB18030`: a second argument ran as a command on 8.4.28; quoted correctly on 8.4.29 |
+| Distro and older builds | Debian 13 `php8.4-fpm`: the CLI reported the JIT off while the FPM settings turned it on (3a's "Web SAPI settings" shows it), and the default `clear_env` kept the container's `LC_ALL` from the shell (official `php:*-fpm` passed it through). `php:8.4.28-alpine`: `libc: musl`. 3a and 3b run on `php:7.3-apache` and `php:5.6-cli` |
 
-**Covered by instructions, not lab-tested** — org-wide discovery (Phase 1, same searches as the validated [php2shell](../php2shell/playbook.md) playbook), Alpine / RHEL / distro-packaged PHP, the compromise review (Phase 4), Windows guidance.
+**Covered by instructions, not lab-tested** — org-wide discovery (Phase 1, same searches as the validated [php2shell](../php2shell/playbook.md) playbook), RHEL / Ubuntu-packaged PHP, the compromise review (Phase 4), Windows guidance.
 
 **Not covered** — a clean result says nothing about these:
 
@@ -86,7 +88,7 @@ On 2026-12-17 the PHP project released **8.2.37, 8.3.38, 8.4.29, 8.5.14 and 8.6.
 | 8.5 | 8.5.0 – 8.5.13 | **8.5.14** |
 | 8.4 | 8.4.0 – 8.4.28 | **8.4.29** |
 | 8.3 | 8.3.0 – 8.3.37 | **8.3.38** |
-| 8.2 | 8.2.0 – 8.2.36 | **8.2.37** |
+| 8.2 | 8.2.0 – 8.2.36 | **8.2.37** — 8.2 reaches end of life on **2026-12-31**, so plan the move to 8.3 or later |
 | 8.1 and older | all | **No official release** — upgrade, or a distro / LTS vendor backport |
 
 Distribution packages with the fix (as of 2026-12-17): Debian 13 `php8.4` **8.4.29-1~deb13u1** (DSA-6720-1), Debian 12 `php8.2` **8.2.37-1~deb12u1** (DLA-4993-1). Official `php:*` Docker images for all five fixed versions were published the same day. Ubuntu, RHEL and Alpine: check the vendor tracker.
@@ -95,7 +97,7 @@ Distribution packages with the fix (as of 2026-12-17): Debian 13 `php8.4` **8.4.
 
 | CVE (advisory) | Component | Reachable only when | Impact |
 |---|---|---|---|
-| **CVE-2026-128988** ([GHSA-8w5p-3fr7-83xp](https://github.com/php/php-src/security/advisories/GHSA-8w5p-3fr7-83xp)) | `escapeshellcmd()`, fifth argument of `mail()` | Request data reaches one of them **and** PHP or `/bin/sh` runs in a legacy multibyte charset (GBK, GB18030, Big5, Shift_JIS, EUC-TW) — set by `setlocale()` in the app, or inherited by a locale-aware shell such as **bash** through `LANG` / `LC_*`. Windows: double-byte ANSI code page | Unauthenticated command execution |
+| **CVE-2026-128988** ([GHSA-8w5p-3fr7-83xp](https://github.com/php/php-src/security/advisories/GHSA-8w5p-3fr7-83xp)) | `escapeshellcmd()`, fifth argument of `mail()`; `escapeshellarg()` with a GB18030 shell | Request data reaches one of them **and** PHP or `/bin/sh` runs in a legacy multibyte charset (GBK, GB18030, Big5, Shift_JIS, EUC-TW) — set by `setlocale()` in the app, or inherited by a locale-aware shell such as **bash** through `LANG` / `LC_*`. `escapeshellarg()` is exposed only when the shell decodes the command as **GB18030** and PHP does not: a byte with the high bit set followed by a digit takes the closing quote. Not on Alpine / musl (see Pitfalls). Windows: double-byte ANSI code page | Unauthenticated command execution |
 | **CVE-2026-151070** ([GHSA-2pc2-jj6q-5rph](https://github.com/php/php-src/security/advisories/GHSA-2pc2-jj6q-5rph)) | mysqlnd escaping | The MySQL **connection** charset is `gb18030` — set explicitly, **or inherited from a server whose default charset is gb18030** — and the app uses `mysqli_real_escape_string()`, `PDO::quote()` or PDO emulated prepares (the PDO_MySQL default) | Unauthenticated SQL injection |
 | **CVE-2026-151113** ([GHSA-6mvj-rw88-vq2q](https://github.com/php/php-src/security/advisories/GHSA-6mvj-rw88-vq2q)) | Apache module (`mod_php`) | PHP runs inside Apache **and** a local `ErrorDocument` (demonstrated: `ErrorDocument 400 /err.php`) is handled by PHP. One malformed chunked multipart request triggers it. PHP-FPM / CGI not affected | Worker crash; command execution demonstrated (needs an ASLR bypass) |
 | **CVE-2026-150630** ([GHSA-q3c8-9r63-7m6r](https://github.com/php/php-src/security/advisories/GHSA-q3c8-9r63-7m6r)) | Apache module (`mod_php`) | PHP runs inside Apache **and** the app includes PHP through `virtual()` or SSI; the attacker aborts the include (fatal error or closed connection). PHP-FPM / CGI not affected | Crash, memory disclosure; command execution demonstrated in a controlled app |
@@ -264,9 +266,9 @@ LEGACY='gbk|gb18030|gb2312|big5|sjis|shift_?jis|euctw|euc-tw|cp93[26]|cp949|cp95
 PHP=$(command -v php || ls /usr/bin/php[0-9]* /usr/local/bin/php 2>/dev/null | head -1)
 [ -n "$PHP" ] || { echo "NO PHP BINARY FOUND - not a PHP runtime (or a non-standard path)"; exit 0; }
 
-echo "== Runtime"
+echo "== Runtime (CLI settings: $("$PHP" --ini 2>/dev/null | grep -i '^Loaded Configuration File' | sed 's/.*:[[:space:]]*//'))"
 "$PHP" -r '
-$e = fn($x) => extension_loaded($x) ? "yes" : "no";
+$e = function ($x) { return extension_loaded($x) ? "yes" : "no"; };
 echo "php_version=", PHP_VERSION, "  zts=", PHP_ZTS ? "yes" : "no", "\n";
 foreach (["mysqlnd","mysqli","pdo_mysql","soap","pdo_firebird","session","Zend OPcache"] as $x) echo "ext.$x=", $e($x), "  ";
 echo "\n";
@@ -277,6 +279,12 @@ echo "jit_effective=", $on ? "ON" : "off", " (opcache.enable=", var_export(ini_g
 foreach (["mail.force_extra_parameters","sendmail_path","session.save_handler","session.use_strict_mode"] as $k) echo "ini.$k=", var_export(ini_get($k), true), "\n";
 '
 
+echo "== Web SAPI settings (the CLI above can load a different php.ini than PHP-FPM or mod_php)"
+FPM=$(ls /usr/local/sbin/php-fpm /usr/sbin/php-fpm* 2>/dev/null | head -1)
+[ -n "$FPM" ] && "$FPM" -i 2>/dev/null | grep -E '^(Loaded Configuration File|opcache\.(enable|jit|jit_buffer_size)|mail\.force_extra_parameters|sendmail_path) ' | sed "s|^|fpm: |"
+for d in /etc/php/*/fpm /etc/php/*/apache2 /etc/php.d /etc/php*/php-fpm.d /etc/php-fpm.d /etc/php-fpm.conf /usr/local/etc/php-fpm.d /usr/local/etc/php-fpm.conf /etc/apache2 /etc/httpd /usr/local/apache2/conf; do [ -e "$d" ] && grep -rHiE '^[^;#]*(opcache\.(enable|jit|jit_buffer_size)|mail\.force_extra_parameters|sendmail_path)' "$d" 2>/dev/null; done
+for d in $APP_DIRS; do [ -d "$d" ] && find "$d" -name .htaccess -exec grep -HiE '^[^#]*php_(admin_)?(value|flag)[^#]*(opcache\.jit|sendmail_path|mail\.force_extra_parameters)' {} + 2>/dev/null; done
+
 echo "== Server processes (SAPI) and locale"
 for p in /proc/[0-9]*; do
   c=$(cat $p/comm 2>/dev/null)
@@ -284,7 +292,7 @@ for p in /proc/[0-9]*; do
 done | sort | uniq -c
 echo "container env: $(env | grep -E '^(LANG|LC_ALL|LC_CTYPE)=' | tr '\n' ' ')"
 for f in /etc/apache2/envvars /etc/sysconfig/httpd; do [ -f "$f" ] && grep -HE '^[^#]*(LANG|LC_ALL|LC_CTYPE)=' "$f"; done
-for d in /usr/local/etc/php-fpm.d /etc/php/*/fpm/pool.d /etc/php*/php-fpm.d /etc/php-fpm.d; do [ -d "$d" ] && grep -rHiE '^[^;]*env\[(LANG|LC_ALL|LC_CTYPE)\]' "$d"; done
+for d in /usr/local/etc/php-fpm.d /etc/php/*/fpm/pool.d /etc/php*/php-fpm.d /etc/php-fpm.d; do [ -d "$d" ] && grep -rHiE '^[^;]*(env\[(LANG|LC_ALL|LC_CTYPE)\]|clear_env)' "$d"; done
 command -v apache2ctl >/dev/null 2>&1 && echo "apache modules: $(apache2ctl -M 2>/dev/null | grep -iE 'php|mpm_' | tr -s ' \n' ' ')"
 command -v httpd >/dev/null 2>&1 && echo "httpd modules: $(httpd -M 2>/dev/null | grep -iE 'php|mpm_' | tr -s ' \n' ' ')"
 
@@ -296,6 +304,7 @@ for d in $APP_DIRS; do [ -d "$d" ] && find "$d" -name .htaccess -exec grep -HiE 
 
 echo "== CVE-2026-128988 / CVE-2026-150185: legacy multibyte locales and the shell"
 echo "/bin/sh -> $(readlink -f /bin/sh 2>/dev/null)"
+ls /lib/ld-musl-* >/dev/null 2>&1 && echo "libc: musl - UTF-8 only, the legacy-charset routes of 128988 / 150185 do not apply"
 echo "installed legacy-charset locales: $(locale -a 2>/dev/null | grep -iE "$LEGACY" | tr '\n' ' ')"
 
 echo "== Application code (APP_DIRS: $APP_DIRS)"
@@ -307,7 +316,7 @@ scan() {
 }
 scan "setlocale() with a legacy charset [128988, 150185]" "setlocale[[:space:]]*\(.*($LEGACY)"
 scan "escapeshellcmd() [128988]" 'escapeshellcmd[[:space:]]*\('
-scan "escapeshellarg() [150185, ZTS only]" 'escapeshellarg[[:space:]]*\('
+scan "escapeshellarg() [128988 with a GB18030 shell; 150185 on ZTS]" 'escapeshellarg[[:space:]]*\('
 scan "mail() calls - check for a 5th argument [128988]" '(^|[^a-z_>:$])mail[[:space:]]*\('
 scan "gb18030 anywhere in code/config [151070]" 'gb18030'
 scan "virtual() [150630]" '(^|[^a-z_>:$])virtual[[:space:]]*\('
@@ -337,10 +346,10 @@ Read the output against this table:
 |---|---|
 | CVE-2026-151113 (`mod_php`) | `php_module` in the Apache modules **and** an `ErrorDocument <code> /<path>` line whose target is handled by PHP (`.php`, or a path rewritten to PHP) |
 | CVE-2026-150630 (`mod_php`) | `php_module` **and** a `virtual()` hit, or an `Options … Includes` line plus `<!--#include virtual` in a page that includes PHP |
-| CVE-2026-128988 | An `escapeshellcmd()` hit, or a `mail()` call with a **5th argument** (`-f` sender, also used by PHPMailer / Symfony Mailer with the `mail` transport) **and** a legacy-charset locale that is used: a `setlocale()` hit with that charset, or a `LANG` / `LC_*` legacy value in the container env, Apache `envvars` or the FPM pool, with `/bin/sh -> bash` |
+| CVE-2026-128988 | An `escapeshellcmd()` hit, or a `mail()` call with a **5th argument** (`-f` sender, also used by PHPMailer / Symfony Mailer with the `mail` transport), or an `escapeshellarg()` hit when the shell locale is GB18030, **and** a legacy-charset locale that is used: a `setlocale()` hit with that charset, or a `LANG` / `LC_*` legacy value that reaches the shell, with `/bin/sh -> bash`. For `mod_php` that is the container env or Apache `envvars`. For PHP-FPM it is the pool's `env[...]` lines, plus the container env only when the pool sets `clear_env = no` (official `php:*-fpm` images do, in `docker.conf`; distro packages keep the default `yes`, which empties the worker environment). Not reachable when 3a prints `libc: musl` |
 | CVE-2026-151070 | `ext.mysqlnd=yes` with `mysqli` or `pdo_mysql`, **and** `gb18030` in code, config or env — **or** an unknown connection charset: confirm with 3b |
-| CVE-2026-150691 | `jit_effective=ON` |
-| CVE-2026-150185 (high) | `zts=yes` **and** an `escapeshellarg()` / `escapeshellcmd()` hit **and** a legacy-charset `setlocale()` |
+| CVE-2026-150691 | `jit_effective=ON`, **or** the "Web SAPI settings" section turns the JIT on for the web server (`opcache.jit` other than `disable` / `off` / `0` / empty, with a non-zero `opcache.jit_buffer_size` — on 8.4+ the buffer defaults to 64M). The web server's settings win over the CLI's |
+| CVE-2026-150185 (high) | `zts=yes` **and** an `escapeshellarg()` / `escapeshellcmd()` hit **and** a legacy-charset `setlocale()`, and no `libc: musl` line |
 | CVE-2026-150739 (high) | A `getTransitions` / `timezone_transitions_get` hit that takes request input |
 | CVE-2024-8928 (high) | The SAPI is `php-fpm`, `php-cgi` or `lsphp` (every FPM deployment) |
 
@@ -352,9 +361,10 @@ cat > "$LOG_DIR/selftest.sh" <<'EOF'
 PHP=$(command -v php || ls /usr/bin/php[0-9]* /usr/local/bin/php 2>/dev/null | head -1)
 echo "== CVE-2026-128988: escapeshellcmd() under each installed legacy-charset locale"
 "$PHP" -r '
-$locs = array_filter(explode("\n", (string) shell_exec("locale -a 2>/dev/null")), fn($l) => preg_match("/gbk|gb18030|gb2312|big5|sjis|shift_?jis|euctw|cp93[26]|cp949|cp950/i", $l));
+$locs = array_filter(explode("\n", (string) shell_exec("locale -a 2>/dev/null")), function ($l) { return preg_match("/gbk|gb18030|gb2312|big5|sjis|shift_?jis|euctw|cp93[26]|cp949|cp950/i", $l); });
 if (!$locs) { echo "no legacy-charset locale installed: PHP-side trigger not possible here (shell-side: check the shell locale)\n"; exit; }
 foreach ($locs as $l) {
+  if (preg_match("/euctw|euc-tw|gb2312/i", $l)) { echo "$l: PHP-side check not applicable (no ASCII trail bytes) - shell-side route only\n"; continue; }
   if (!setlocale(LC_CTYPE, $l)) { echo "$l: setlocale failed\n"; continue; }
   $bad = false;
   foreach (["\x81", "\xA4", "\xB5"] as $lead) { $o = escapeshellcmd($lead . "|id"); if (strpos($o, $lead . "|") !== false) $bad = true; }
@@ -364,7 +374,7 @@ if [ -n "$DB_DSN" ]; then
 echo "== CVE-2026-151070: escaping on the application's MySQL connection (DB_DSN, DB_USER, DB_PASSWORD)"
 "$PHP" -r '
 try { $p = new PDO(getenv("DB_DSN"), getenv("DB_USER"), getenv("DB_PASSWORD")); }
-catch (Throwable $e) { exit("connect failed: " . $e->getMessage() . "\n"); }
+catch (Exception $e) { exit("connect failed: " . $e->getMessage() . "\n"); }
 $cs = $p->query("SELECT @@character_set_connection")->fetchColumn();
 $q = bin2hex($p->quote("\x81\x27"));
 echo "connection charset=$cs  emulate_prepares=", var_export($p->getAttribute(PDO::ATTR_EMULATE_PREPARES), true), "  quote(0x81 0x27)=$q\n";
@@ -384,14 +394,14 @@ kubectl --context "$KCTX" exec -i -n <ns> <pod> -- env DB_DSN="mysql:host=<db-ho
 
 No exploitation is reported, so this is a behavioral check for internet-facing deployments where Phase 3 found a reachable critical flaw.
 
-**4a. Worker crashes since disclosure.** Every critical flaw is memory corruption or ends in a crash when an attempt misfires, and the server logs every crashed worker:
+**4a. Worker crashes since disclosure.** The three memory-corruption flaws (CVE-2026-151113, CVE-2026-150630, CVE-2026-150691) end in a crash when an attempt misfires, and the server logs every crashed worker. The two escaping bypasses (CVE-2026-128988, CVE-2026-151070) leave no crash — 4b and 4c cover them:
 
 ```bash
 kubectl --context "$KCTX" logs -n <ns> <pod> --all-containers --since-time="$SINCE" 2>/dev/null \
   | grep -aE "exit signal (Segmentation fault|Aborted)|exited on signal (11|6|7)|SIGSEGV|zend_mm_heap corrupted|AH00051" \
   | tee "$LOG_DIR/crash-hits.txt"
 kubectl --context "$KCTX" exec -n <ns> <pod> -- sh -c \
-  'grep -aHE "exit signal (Segmentation fault|Aborted)|exited on signal (11|6)|zend_mm_heap corrupted" /var/log/apache2/error.log* /var/log/httpd/error_log* /var/log/php*-fpm.log /var/log/php*/*.log 2>/dev/null; true' \
+  'grep -aHE "exit signal (Segmentation fault|Aborted)|exited on signal (11|6|7)|zend_mm_heap corrupted" /var/log/apache2/error.log* /var/log/httpd/error_log* /var/log/php*-fpm.log /var/log/php*/*.log 2>/dev/null; true' \
   | tee -a "$LOG_DIR/crash-hits.txt"
 ```
 
@@ -422,14 +432,14 @@ Any hit → treat the deployment as compromised: isolate it, preserve logs, and 
 
 ## Phase 5 — Remediation & Hardening
 
-1. **Upgrade to 8.2.37 / 8.3.38 / 8.4.29 / 8.5.14 / 8.6.1** (or the vendor's fixed package). Reachable critical flaws from Phase 3 first.
+1. **Upgrade to 8.2.37 / 8.3.38 / 8.4.29 / 8.5.14 / 8.6.1** (or the vendor's fixed package). Reachable critical flaws from Phase 3 first. PHP 8.2 gets no fixes after **2026-12-31**, so 8.2.37 is a stopgap: plan the move to 8.3 or later.
 2. **Rebuild every PHP image with `--pull --no-cache`** and redeploy, then **re-run 2a/2b against the running pod**.
 3. **PHP 8.1 and older:** no fix exists. Move to a supported branch or a vendor backport; until then, take internet-facing instances off the internet.
 4. **Until the upgrade is deployed**, close the paths Phase 3 found:
    - CVE-2026-128988: use a C or UTF-8 locale for PHP and for the environment `/bin/sh` inherits; do not pass request data to `mail()`'s fifth argument (`mail.force_extra_parameters` removes that path); prefer `proc_open()` with an argument array over shell command strings.
-   - CVE-2026-151070: use `utf8mb4` as the connection charset (`charset=utf8mb4` in the DSN — also when the **server** default is `gb18030`), or set `PDO::ATTR_EMULATE_PREPARES` to `false` / use `mysqli_prepare()`.
+   - CVE-2026-151070: use `utf8mb4` as the connection charset (`charset=utf8mb4` in the DSN — also when the **server** default is `gb18030`), or set `PDO::ATTR_EMULATE_PREPARES` to `false` / use `mysqli_prepare()`. If PHP's MySQL extensions are built against libmysqlclient instead of mysqlnd (3a shows `ext.mysqlnd=no` with `mysqli` or `pdo_mysql`), the PHP upgrade does not fix the escaping: update the MySQL client library (MySQL Bug#40155372).
    - CVE-2026-151113: replace PHP-backed error documents with static ones (`ErrorDocument 400 default`). CVE-2026-150630: avoid `virtual()` / SSI includes of PHP. Moving to PHP-FPM removes both.
-   - CVE-2026-150691: `opcache.jit=disable`.
+   - CVE-2026-150691: `opcache.jit=disable` in the web server's PHP settings. If workers already crash on the same code, restart or reload PHP to clear the stale state (`opcache_reset()` is not enough when preloading is used); in PHP-FPM, `emergency_restart_threshold` and `emergency_restart_interval` do this automatically.
    - CVE-2026-150387: a `status.html` copied into a web root is not replaced by the upgrade — update or remove it.
 5. **If Phase 4 found anything:** rotate every secret the PHP worker could read (database credentials, environment variables, cloud credentials attached to the pod or instance, `.env` / `wp-config.php` / `config/*.php` keys, `APP_KEY` and session/signing keys) and rebuild from a clean image.
 6. **Pin base images by digest** and rebuild deliberately, so "which PHP is running" has one answer.
@@ -462,8 +472,11 @@ Record one row per PHP deployment (`$LOG_DIR/evidence-repos.csv`):
 - **The server's default charset decides CVE-2026-151070 when the DSN doesn't.** In the lab, an app whose DSN had **no** `charset` connected as `gb18030` because the MySQL server default was `gb18030` — the code and env grep in 3a found nothing, and only 3b showed the real connection charset. If the DSN has no explicit `charset=`, run 3b or ask the DBA for `character_set_server`.
 - **`php-fpm` overwrites its own `/proc/<pid>/environ`.** It reuses that memory for the process title, so reading the FPM master's environment returned nothing in the lab — not even variables set in the pod spec. 3a reads the environment of the `kubectl exec` session (the container's configured env) and the FPM pool `env[...]` lines instead. Worker processes owned by `www-data` can't be read at all without `CAP_SYS_PTRACE`.
 - **A `setlocale()` call is only dangerous if the locale exists.** Official Debian-based `php:*` images ship no legacy-charset locales, so `setlocale(LC_CTYPE, 'zh_CN.GBK')` silently fails and PHP stays in the C locale. 3a lists installed legacy locales; 3b tests each one.
+- **Alpine (musl) has no legacy multibyte charsets.** musl implements only UTF-8, so `setlocale(LC_CTYPE, 'zh_CN.GBK')` returns success but escaping stays UTF-8: on `php:8.4.28-alpine` (vulnerable), `escapeshellcmd("\xB5|id")` returned `\|id`. A `setlocale()` hit in an Alpine image is not a reachable CVE-2026-128988 / CVE-2026-150185; 3a prints `libc: musl` there.
+- **PHP-FPM may empty the worker environment.** With `clear_env = yes` (the FPM default, kept by Debian / RHEL packages) a shell started by `mail()` or `popen()` sees only the pool's `env[...]` values, not the container's `LANG` / `LC_*`. Official `php:*-fpm` images set `clear_env = no` in `docker.conf`, so there the container env reaches the shell. 3a prints the pool's `clear_env` lines.
 - **Debian's `/bin/sh` is `dash`.** The shell-side route of CVE-2026-128988 needs a locale-aware shell such as bash (RHEL / UBI, or images that relink `/bin/sh`). 3a prints the `/bin/sh` target.
 - **OPcache is loaded but the JIT is off by default.** Current official images load OPcache out of the box; the JIT stays off (8.0–8.3: `opcache.jit_buffer_size=0`; 8.4+: `opcache.jit=disable`). 3a computes `jit_effective` from all three settings — `opcache.jit=tracing` alone does not mean the JIT is on (the lab's `php:8.3.37-apache` reports exactly that and is off).
+- **The CLI is not the web server.** `php -r` in 3a loads the CLI's `php.ini`. Distro packages keep separate settings for each SAPI (`/etc/php/<ver>/cli`, `/fpm`, `/apache2`), and pool `php_admin_value[...]` or Apache `php_value` lines override them again. Official `php:*` images share one `php.ini`, so the CLI matches there. Elsewhere, judge the JIT and `mail()` settings from 3a's "Web SAPI settings" section.
 - **Debian enables the SSI output filter for `.shtml` by default.** `AddOutputFilter INCLUDES .shtml` in `mods-available/mime.conf` is not SSI being used; SSI needs `Options … Includes` on a directory. 3a only reports `Options` lines from enabled configuration, so it doesn't flag every Debian Apache.
 - **Images don't say whether PHP is ZTS.** `php:8.5.13-zts` has no ZTS marker in its environment or command. 3a reads `PHP_ZTS` from the binary.
 - **`mail()` with a 5th argument is common.** PHPMailer and other mailers using the `mail` transport pass `-f<sender>`. If the sender comes from request data, it is in scope for CVE-2026-128988.

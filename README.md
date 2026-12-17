@@ -33,12 +33,14 @@ Each playbook produces:
 
 The PHP project fixed the same 15 security advisories on every supported branch. The five
 critical ones are a shell escaping bypass with legacy multibyte charsets that leads to
-command injection through `escapeshellcmd()` or `mail()`'s fifth argument (CVE-2026-128988),
+command injection through `escapeshellcmd()`, `mail()`'s fifth argument or, with a GB18030
+shell, `escapeshellarg()` (CVE-2026-128988),
 a mysqlnd escaping bypass on `gb18030` connections that leads to SQL injection
 (CVE-2026-151070), two memory corruption flaws in the Apache module, `mod_php`, reached
 through a PHP-backed `ErrorDocument` or `virtual()` / SSI includes (CVE-2026-151113,
 CVE-2026-150630), and OPcache JIT memory corruption (CVE-2026-150691). Each needs a
-specific, mostly non-default setup. PHP 8.1 and older get no fix. No exploitation in the
+specific, mostly non-default setup. PHP 8.1 and older get no fix, and 8.2 reaches end of
+life on 2026-12-31. No exploitation in the
 wild at disclosure. The PHP runtime lives in **container images and hosts**, not in
 `composer.lock`, so manifest scanning won't see it.
 
@@ -47,13 +49,14 @@ wild at disclosure. The PHP runtime lives in **container images and hosts**, not
   resolution from the image config or the running container, with a classifier for all
   five branches and distro builds; a per-container exposure check that decides which
   critical flaw is reachable (SAPI, PHP-backed `ErrorDocument`, `virtual()`, effective
-  JIT state, ZTS, installed legacy locales and `/bin/sh`, `escapeshellcmd()` / `mail()` /
+  JIT state for the web server, ZTS, installed legacy locales, musl and `/bin/sh`,
+  `escapeshellcmd()` / `escapeshellarg()` / `mail()` /
   `gb18030` / `getTransitions()` in code, config and env); a harmless in-place test of
   both escaping bypasses with the deployment's own PHP; behavioral review (worker
   crashes, worker child processes, SQL injection traces); and remediation. Dry-run: a
   Kubernetes lab with `mod_php` 8.3.37, PHP-FPM 8.4.28 and 8.4.29 and MySQL 8.4 — every
   planted condition found, and the in-place test returned vulnerable on 8.4.28 and
-  correct on 8.4.29
+  correct on 8.4.29; also checked on Debian 13 `php8.4-fpm`, Alpine, PHP 7.3 and 5.6
 
 ---
 
