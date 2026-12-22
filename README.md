@@ -29,6 +29,28 @@ Each playbook produces:
 
 ## Compromises
 
+### pymilvus — hijacked merge bot ships a credential stealer through the project's own release workflow, PyPI 3.0.6 (December 22, 2026)
+
+An attacker used `sre-ci-robot`, the project's merge bot, to push a credential stealer to
+`master` and create the `v3.0.6` release, which the project's own workflow uploaded to PyPI
+through Trusted Publishing. **PyPI `pymilvus` 3.0.6** was live for about 30 minutes, from
+**07:24 UTC** until some time between 07:50 and 07:59 UTC. **3.1.0rc122** on TestPyPI has
+the same payload. It runs on every `import pymilvus` and is written to collect environment
+variables and cloud, Git, Vault and AI-tool credentials. **As released, a bug crashes it
+before it sends anything**, and no data theft has been reported, so clean egress logs don't
+clear a host. `langchain-milvus` and `milvus-haystack` can pull it in indirectly. 3.0.5 is
+clean.
+
+- [Playbook](pymilvus_pypi/playbook.md): repo and lock-file triage (direct and indirect
+  installs), CI-log and dependency-cache review for the exposure window, host, pip/uv cache,
+  mirror and container-image checks that never import the package, the exact list of what
+  the payload reads for scoping a precautionary rotation, and remediation. Dry-run: repo
+  searches against three orgs, the CI phase against the project's own public runs (malicious
+  builds found, near-miss versions ignored), host and image checks against planted
+  placeholder files
+
+---
+
 ### PHP December 2026 security release — 15 CVEs, 5 critical, PHP 8.2.37 / 8.3.38 / 8.4.29 / 8.5.14 / 8.6.1 (December 17, 2026)
 
 The PHP project fixed the same 15 security advisories on every supported branch. The five
