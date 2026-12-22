@@ -1,6 +1,6 @@
 # pymilvus 3.0.6 Release-Pipeline Compromise (PyPI, December 22 2026) — Investigation Playbook
 
-> **Dry-run 2026-12-22:** Phase 1 against `milvus-io` and `zilliztech` (true positives) and `expressjs` (clean). Phase 2 against the 56 `milvus-io/pymilvus` runs in the window: it found the runs that built, tested and published 3.1.0rc122 and 3.0.6, and did not match `3.0.6rc4`, `3.1.0rc121` or `3.1.0rc123`. The version pattern was also run on sample pip, uv and poetry lines. Phases 3 and 4 (macOS, local Docker) against planted placeholder files and images: every planted copy found, clean ones ignored. The pip-cache check was only tested for its method, with a clean 3.0.5 wheel. Not exercised: the Windows and Kubernetes commands, and a real 3.0.6 install.
+> **Dry-run 2026-12-22:** Phase 1 against `milvus-io` and `zilliztech` (true positives) and `expressjs` (clean), in bash and zsh. Phase 2 against the 56 `milvus-io/pymilvus` runs in the window: it found the runs that built, tested and published 3.1.0rc122 and 3.0.6, and did not match `3.0.6rc4`, `3.1.0rc121` or `3.1.0rc123`. The version pattern was also run on sample pip, uv and poetry lines. Phases 3 and 4 (macOS, local Docker) against planted placeholder files and images: every planted copy found, clean ones ignored. The pip-cache check was only tested for its method, with a clean 3.0.5 wheel. Not exercised: the Windows and Kubernetes commands, and a real 3.0.6 install.
 
 > **CI/CD platform note:** This playbook targets GitHub Actions. For other platforms, adapt the log-collection commands. The logic is the same: find every way the org consumes `pymilvus`, collect run logs from the exposure window, search for the two malicious versions, then check hosts and images.
 
@@ -136,11 +136,14 @@ for m in re.finditer(r'name = "pymilvus"\r?\nversion = "([^"]+)"', t): print("lo
 for m in re.finditer(r'"pymilvus": \{[^}]*?"version": "([^"]+)"', t, re.S): print("locked", m[1])         # Pipfile.lock
 for m in re.finditer(r'(?im)^.*(?<![\w.-])(?:pymilvus|langchain-milvus|milvus-haystack)(?![\w-]).*$', t): print("line", m[0].strip()[:200])
 EOF
-while IFS=$'\t' read -r repo path; do
-  gh api "repos/$repo/contents/$path" -H 'Accept: application/vnd.github.raw' 2>/dev/null </dev/null \
-    | python3 "$OUT/versions.py" | sort -u | sed "s|^|$repo/$path: |"
+# Don't name the variable "path": in zsh that overwrites $PATH
+while IFS=$'\t' read -r repo file; do
+  body=$(gh api "repos/$repo/contents/$file" -H 'Accept: application/vnd.github.raw' 2>/dev/null </dev/null) \
+    || { echo "$repo/$file: COULD NOT READ, check by hand"; continue; }
+  printf '%s\n' "$body" | python3 "$OUT/versions.py" | sort -u | sed "s|^|$repo/$file: |"
 done < "$OUT/refs.tsv" > "$OUT/versions.txt"
 
+grep 'COULD NOT READ' "$OUT/versions.txt"
 grep -E '[^0-9.](3\.0\.6|3\.1\.0rc122)($|[^.0-9a-z])' "$OUT/versions.txt"      # pinned or locked to a malicious version
 # Pull requests touched since the release that mention pymilvus: look for bumps to a malicious version
 gh search prs --owner "$ORG" pymilvus --updated ">=2026-12-22" --json repository,number,title,state -L 200 \
