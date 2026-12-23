@@ -29,26 +29,6 @@ Each playbook produces:
 
 ## Compromises
 
-### Nu HTML Checker (vnu) — unauthenticated RCE used to breach W3C, GHSA-h42g-x9f9-rgvr, fixed in 26.12.22 (December 19–22, 2026)
-
-The checker's web service compiled any schema URL named in a request, and its bundled
-Saxon 9.1 let a Schematron schema run operating-system commands with no login (CVSS 9.8).
-W3C says an attacker used it on December 19, before a fix was released, to reach its
-internal systems. Only the **web service** is exposed, not command-line use. It can run
-from the official Docker image, `vnu.jar` or `vnu.war` with no package entry, so
-manifest scanning can both miss it and flag unused copies.
-
-- [Playbook](nu_html_checker_rce/playbook.md): find where the checker runs as a service
-  (code search, Kubernetes, Docker hosts, VMs, registries) and separate it from lint
-  tooling; read the running version from the image, jar or WAR; confirm with a harmless
-  request that tells vulnerable from fixed; review access logs, the checker's own log and
-  the host for exploitation; and remediate. Dry-run: the harmless request against five
-  vulnerable releases from 17.11.1 to 26.12.17 and the fixed 26.12.22, and discovery
-  against a public org with a true positive. The Kubernetes and access-log steps were
-  tested on sample data only
-
----
-
 ### PHP December 2026 security release — 15 CVEs, 5 critical, PHP 8.2.37 / 8.3.38 / 8.4.29 / 8.5.14 / 8.6.1 (December 17, 2026)
 
 The PHP project fixed the same 15 security advisories on every supported branch. The five
