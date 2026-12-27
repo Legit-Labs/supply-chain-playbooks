@@ -32,22 +32,28 @@ If you were given evidence files instead of a shell, don't run the commands belo
 | `reachability.txt` | Phase 3: HTTP status and version shown by each Adminer URL |
 | `attack-requests.txt` | Phase 4a: decoded request lines with a NUL byte in `db`, each prefixed with the instance it came from and marked `attack=yes` or `attack=partial` |
 | `log-coverage.txt` | Phase 4a: the earliest log line per instance or log source |
+| `recent-files.txt` | Phase 4c: files changed since 2026-12-25 in the web roots, `/tmp` and `/dev/shm`, per instance |
+| `process-check.txt` | Phase 4c: one line per running process in each Adminer container |
 
 Report **one** overall verdict. Check them in this order and report the first that matches:
 
 1. **compromise:** any of these, unless `inventory.txt` says the change was made on purpose:
-   - a copy reports `verdict=TAMPERED` (its `adminer.php` differs from the image's, or `unexpected_php=[...]` lists PHP files the official image doesn't ship), `tamper-check.txt` reports `tamper=MISMATCH` (Adminer's file differs from the official release of its version), or `package-check.txt` lists a changed file under `/usr/share/adminer/`;
-   - `attack-requests.txt` has a request for an instance whose check reports `verdict=VULNERABLE`;
-   - `attack-requests.txt` has a request for an instance that is now `verdict=FIXED`, dated **before** the upgrade time that `inventory.txt` gives for it.
+   - a copy reports `verdict=TAMPERED` (its `adminer.php` differs from the image's, `unexpected_files=[...]` lists PHP, `.user.ini` or `.htaccess` files the official image doesn't ship, or `php_config=[...]` has an entry ending in `:prepend`), `tamper-check.txt` reports `tamper=MISMATCH` (Adminer's file differs from the official release of its version), or `package-check.txt` lists a changed file under `/usr/share/adminer/`;
+   - `recent-files.txt` lists a file that Phase 4c doesn't name as expected (`.adminer-init`, `plugins-enabled/*.php`, Adminer's own temp files);
+   - `process-check.txt` lists a process that isn't the web server or PHP (see Phase 4c), an `exe=` under `/tmp` or `/dev/shm` or marked `(deleted)`, a second `php -S` process, or a `state=Z` process in the official image;
+   - `attack-requests.txt` has an attack request for an instance whose check reports `verdict=VULNERABLE`;
+   - `attack-requests.txt` has an attack request for an instance that is now `verdict=FIXED`, dated **before** the upgrade time that `inventory.txt` gives for it.
    Quote the line. Follow Phase 4d.
 2. **exposure:** a copy reports `verdict=VULNERABLE`. Quote the `verdict=` line. A login page that answers `200` in `reachability.txt` makes it more urgent; a blocked or private page does not make an affected version safe.
 3. **inconclusive:** any of these:
    - an instance listed in `inventory.txt` has no usable result: no check line, `verdict=REVIEW_VERSION`, `verdict=NO_ADMINER` where the inventory says Adminer runs, or `verdict=EXEC_FAILED` with no other container of the same pod (same `namespace/pod/` prefix) giving a verdict;
    - an attack request for an instance that is now `FIXED` when `inventory.txt` gives no upgrade time for it;
    - an instance that is now `FIXED` but ran an affected version on or after 2026-12-25 (its upgrade time is on or after that date, or unknown), and `log-coverage.txt` shows no log for it, or for a proxy in front of it, that starts on or before 2026-12-25. An instance that `inventory.txt` says was first deployed with 6.3.4 needs no log coverage.
-4. **no_indicators:** every copy in scope reports `verdict=FIXED` or `verdict=NOT_EXPLOITABLE`, the logs cover the time each `FIXED` copy was affected (see 3), and no attack request hit a copy while it was affected. List each `NOT_EXPLOITABLE` copy as a limitation: it runs an affected version and still needs the upgrade. This covers only the inspected evidence. It doesn't guarantee that a live environment is safe.
+4. **no_indicators:** every copy in scope reports `verdict=FIXED` or `verdict=NOT_EXPLOITABLE`, the logs cover the time each `FIXED` copy was affected (see 3), and no attack request hit a copy while it was affected. List each `NOT_EXPLOITABLE` copy as a limitation: it runs an affected version and still needs the upgrade (5.4.2 and older also have another unauthenticated RCE, GHSA-r4x9-5m63-3vxw). This covers only the inspected evidence. It doesn't guarantee that a live environment is safe.
 
-An attack request is a line in `attack-requests.txt` marked `attack=yes` (after decoding, a NUL byte in `db` **and** `sslkey` in `username`). A line marked `attack=partial` is **not** an attack request; mention it as context at most. Attack requests against a `FIXED` or `NOT_EXPLOITABLE` copy are attempts that could not work; mention them as context, not as the verdict.
+An attack request is a line in `attack-requests.txt` marked `attack=yes` (after decoding, a NUL byte in `db` of a request that names a `pgsql=` server). It counts with or without `note=sslkey_in_username`: the options can be in the password, which no log records. A `pgsql=` server that is one of yours doesn't make it harmless. A line marked `attack=partial` is **not** an attack request; mention it as context at most. Attack requests against a `FIXED` or `NOT_EXPLOITABLE` copy are attempts that could not work; mention them as context, not as the verdict.
+
+A `php_config=[...]` entry without `:prepend` is context, not a verdict.
 
 `tamper=USE_PACKAGE_CHECK` or `tamper=NO_RELEASE` with no matching `package-check.txt` section is a limitation, not a verdict.
 
@@ -66,11 +72,11 @@ Anyone who can open the Adminer login page can run code on the web server, **wit
 
 1. Adminer connects to the database server the visitor names **before** it checks the login.
 2. Its PDO PostgreSQL driver escapes quotes in the database name (`?db=`) but not a **NUL byte**. Adminer 6.3.1 added a NUL check to the `pgsql` extension variant only. `?ext=pdo` selects the PDO variant when PHP has both extensions.
-3. PDO cuts the connection string at the NUL, so the closing quote is lost and the PostgreSQL client library (libpq) reads the **user name** as connection options.
+3. PDO cuts the connection string at the NUL, so the closing quote is lost and the PostgreSQL client library (libpq) reads the **user name or the password** as connection options. The advisory uses the user name; in our lab the password worked too, and the password is sent in the POST body, which access logs don't record.
 4. The option `sslkey=/path:k` names an OpenSSL engine. OpenSSL loads a path that starts with `/` as a shared library and runs it.
 5. PHP keeps a request body over 16 KB in an open temporary file, so `/proc/self/fd/<n>` points at the attacker's own upload in the same request.
 
-The advisory lists four conditions: the `pdo_pgsql` extension, a connection from the web server to a host the attacker controls, a temporary directory not mounted `noexec`, and an OpenSSL that supports engines, such as 3.x. The official Docker image meets them as shipped. Adminer's refusal of empty passwords doesn't help, because the connection happens first, and the `login-ip` plugin doesn't stop it (the advisory tested it with only `127.0.0.1` allowed).
+The advisory lists four conditions: the `pdo_pgsql` extension, a connection from the web server to a host the attacker controls, a temporary directory not mounted `noexec`, and an OpenSSL that supports engines, such as 3.x. The official Docker image meets them as shipped. The second condition is wider than it reads: **the attacker doesn't need a server of their own**. In our lab the code also ran with Adminer pointed at an ordinary SSL-enabled PostgreSQL server (such as your own database), and at Adminer's own `127.0.0.1:8080` with `sslnegotiation=direct`. So blocking outbound traffic doesn't stop the attack. Adminer's refusal of empty passwords doesn't help, because the connection happens first, and the `login-ip` plugin doesn't stop it (the advisory tested it with only `127.0.0.1` allowed).
 
 **Impact:** code runs as the web server user. In the official Docker image that user can write to the web root and to `plugins-enabled/`, whose files `index.php` loads on every request. So an attacker can **add code to Adminer** that collects the database logins of everyone who uses it, and can reach the databases on Adminer's network.
 
@@ -84,8 +90,12 @@ The advisory showed it on the official image (6.3.3, 6.3.2, 5.4.2 and 5.0.6) and
 | Composer `vrana/adminer` | `<= 6.3.3` | `6.3.4` |
 | Official image `adminer` | `6.3.2` and older tags (there is no `6.3.3` tag), **`5`, `5.5.1` and every 5.x tag** | `6.3.4`. `latest`, `6`, `standalone` and `fastcgi` point to 6.3.4 since **2026-12-27**. There is **no fixed 5.x** |
 | Debian `adminer` package | bookworm (4.8.1), trixie (5.2.1+dfsg), forky (6.3.3) | sid `6.3.4-1`. The Debian tracker listed bookworm, trixie and forky as vulnerable on 2026-12-27 |
+| Ubuntu `adminer` package | jammy 22.04 (4.8.1), noble 24.04 (4.8.1), resolute 26.04 (5.4.1+dfsg), stonking 26.10 (6.0.0) | Only the development release, tenacious 27.04, has `6.3.4-1` (Launchpad, 2026-12-27). No released Ubuntu version has a fix |
 
-Older versions also carry earlier remote code execution flaws for logged-in users: CVE-2026-109347 (fixed in 6.1.1) and CVE-2026-145605 (fixed in 6.3.1). 6.3.4 fixes all of them.
+Older versions have more flaws, all fixed in 6.3.4:
+- **GHSA-r4x9-5m63-3vxw** (Critical, 2026-07-09): another remote code execution **without an account**, in 5.4.2 and older (fixed in 5.4.3). It needs `pdo_sqlsrv` with Microsoft's ODBC driver and a web root the web server can write to.
+- **GHSA-g58q-jvwr-x3pg** (High, published the same day as this advisory): importing a dump can run text from a table row as SQL of the administrator (MySQL, MariaDB), 4.8.1 through 6.3.3.
+- CVE-2026-109347 (fixed in 6.1.1) and CVE-2026-145605 (fixed in 6.3.1): remote code execution for logged-in users.
 
 ### What IS affected
 
@@ -182,6 +192,7 @@ All of Phase 2 uses one read-only script, `adminer-check.php`. It runs where Adm
 - the Adminer version and whether the copy contains the PostgreSQL driver;
 - whether PHP has `pdo_pgsql` (from the running PHP and from its `.ini` files, which can differ between the command line and the web server);
 - the file's SHA-256, owner and last change time, and, in the official image, whether the file still matches the hash the image was built with;
+- any `.user.ini` or `.htaccess` in the copy's directory or above it (`php_config=`), marked `:prepend` if it sets `auto_prepend_file`;
 - the OpenSSL version and whether the temporary directory is mounted `noexec` (for context; neither changes the verdict).
 
 It never writes anything and never connects to a database.
@@ -225,6 +236,18 @@ function tree_sha256(string $base): string {
   $s = '';
   foreach ($lines as $rel => $h) $s .= "$h $rel\n";
   return hash('sha256', $s);
+}
+
+// .user.ini and .htaccess in a directory and every parent; ":prepend" marks auto_prepend_file/auto_append_file,
+// which makes PHP run another file before every request
+function php_config(string $dir): array {
+  $found = [];
+  for ($d = $dir; ; $d = dirname($d)) {
+    foreach (['.user.ini', '.htaccess'] as $n) {
+      if (is_file("$d/$n")) $found[] = "$d/$n" . (preg_match('/auto_(prepend|append)_file/i', (string) @file_get_contents("$d/$n")) ? ':prepend' : '');
+    }
+    if ($d === dirname($d)) return $found;
+  }
 }
 
 $copies = [];
@@ -305,8 +328,16 @@ foreach ($copies as $c) {
     foreach (php_files('/var/www/html', 20) as $p) {
       if (strpos($p, '/var/www/html/plugins-enabled/') !== 0 && @fileowner($p) !== 0) $extra[] = $p;
     }
+    // The image ships no .user.ini or .htaccess
+    $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator('/var/www/html', FilesystemIterator::SKIP_DOTS),
+      RecursiveIteratorIterator::LEAVES_ONLY, RecursiveIteratorIterator::CATCH_GET_CHILD);
+    foreach ($it as $f) {
+      if (in_array($f->getFilename(), ['.user.ini', '.htaccess'], true)) $extra[] = $f->getPathname();
+    }
   }
-  if ($official === 'MISMATCH' || $extra) $verdict = 'TAMPERED';
+  $config = php_config(dirname($c['file']));
+  $prepend = (bool) preg_grep('/:prepend$/', $config);
+  if ($official === 'MISMATCH' || $extra || $prepend) $verdict = 'TAMPERED';
   elseif ($status === 'unknown') $verdict = 'REVIEW_VERSION';
   elseif ($status === 'FIXED') $verdict = 'FIXED';
   elseif ($c['pgsql_driver'] === 'yes' && $pdo === 'yes') $verdict = 'VULNERABLE';
@@ -314,7 +345,7 @@ foreach ($copies as $c) {
   $owner = function_exists('posix_getpwuid') && ($pw = posix_getpwuid((int) @fileowner($c['file']))) ? $pw['name'] : (string) @fileowner($c['file']);
   echo "verdict=$verdict path={$c['path']} kind={$c['kind']} version=$v status=$status pgsql_driver={$c['pgsql_driver']}"
     . " pdo_pgsql=$pdo pdo_pgsql_src=" . ($pdo_src ?: 'none') . " sha256={$c['sha256']} tree_sha256={$c['tree']} image_hash=$official"
-    . " unexpected_php=[" . implode(' ', $extra) . "]"
+    . " unexpected_files=[" . implode(' ', $extra) . "] php_config=[" . implode(' ', $config) . "]"
     . " owner=$owner mtime=" . gmdate('Y-m-d\TH:i:s\Z', (int) @filemtime($c['file'])) . " tmp=$tmp tmp_noexec=$noexec openssl=$openssl\n";
 }
 EOF
@@ -356,9 +387,9 @@ Use the user the site's PHP runs as (or root), so the script can read every file
 
 | `verdict` | Meaning | Action |
 |---|---|---|
-| `TAMPERED` | In the official image, `adminer.php` no longer matches the hash the image was built with, or `unexpected_php=[...]` lists PHP files the image doesn't ship (a new file, or a changed file in `plugins-enabled/`) | Treat as **compromised** unless you added or changed the file on purpose. Go to Phase 4d. |
+| `TAMPERED` | In the official image, `adminer.php` no longer matches the hash the image was built with, or `unexpected_files=[...]` lists files the image doesn't ship (a new PHP file, a changed file in `plugins-enabled/`, a `.user.ini` or `.htaccess`). Also any copy whose `php_config=[...]` has an entry ending in `:prepend` (a `.user.ini` or `.htaccess` above it sets `auto_prepend_file`) | Treat as **compromised** unless you added or changed the file on purpose. Go to Phase 4d. |
 | `VULNERABLE` | 6.3.3 or older, with the PostgreSQL driver, and PHP has `pdo_pgsql` | Upgrade now (Phase 5). Check Phase 3 for urgency and Phase 4 for an attack. |
-| `NOT_EXPLOITABLE` | 6.3.3 or older, but the copy has no PostgreSQL driver (`pgsql_driver=no`) or PHP has no `pdo_pgsql` | This attack can't run. Upgrade anyway: older versions have other flaws, and `pdo_pgsql` can be added later. |
+| `NOT_EXPLOITABLE` | 6.3.3 or older, but the copy has no PostgreSQL driver (`pgsql_driver=no`) or PHP has no `pdo_pgsql` | This attack can't run, but the copy is **not** low risk: 5.4.2 and older also have an unauthenticated RCE through `pdo_sqlsrv` (GHSA-r4x9-5m63-3vxw), and `pdo_pgsql` can be added later. Upgrade. |
 | `FIXED` | 6.3.4 or later | No action beyond Phase 5 hardening. Still do Phase 4 if it ran an older version before. |
 | `REVIEW_VERSION` | Adminer found, version not readable | Check that copy by hand. |
 | `NO_ADMINER` | No Adminer under the searched directories | Pass the right path if the inventory says Adminer runs there. |
@@ -366,7 +397,7 @@ Use the user the site's PHP runs as (or root), so the script can read every file
 
 `tmp_noexec=yes` removes one of the four conditions the advisory lists, and so does an OpenSSL without engine support. Treat both as one less path, not as protection, and don't change the verdict for them.
 
-**Adminer 4.x with both PostgreSQL extensions.** Adminer 4.8.1 uses PHP's `pgsql` extension whenever it is loaded, and only falls back to PDO when it isn't. That variant puts the database name last, so this attack fails there. The official `adminer:4.8.1` image loads both. The check still reports `VULNERABLE` for such a copy, because the web server's PHP can differ from the command line. Treat it as lower risk and upgrade anyway: 4.x has the other flaws listed above.
+**Adminer 4.x with both PostgreSQL extensions.** Adminer 4.8.1 uses PHP's `pgsql` extension whenever it is loaded, and only falls back to PDO when it isn't. That variant puts the database name last, so this attack fails there. The official `adminer:4.8.1` image loads both. The check still reports `VULNERABLE` for such a copy, because the web server's PHP can differ from the command line. Treat it as lower risk for this flaw only, and upgrade: 4.x has the other flaws listed above, including GHSA-r4x9-5m63-3vxw.
 
 **2d. Compare files with the official release**
 
@@ -462,7 +493,7 @@ These are plain `GET` requests. Don't submit the login form and don't add `db`, 
 
 Collect the logs **before** you recreate or upgrade anything: a recreated pod or container loses its logs.
 
-The attack has to put a NUL byte (`%00`) in the `db` parameter and the PostgreSQL connection options (with `sslkey`) in the `username` parameter of the URL. Both show in any log that records the full request line with its query string. An attacker can encode the parameter names and the word `sslkey` (`d%62=`, `ssl%6Bey`), but not the `%00`. So first collect every request line with `%00`, then decode each one:
+The attack has to put a NUL byte (`%00`) in the `db` parameter of a request that names a PostgreSQL server (`pgsql=`). That shows in any log that records the full request line with its query string. The connection options (with `sslkey`) can be in the `username` parameter, which is in the URL, **or in the password**, which travels in the login form's POST body and never reaches an access log (in our lab the code ran with every option in the password and `username=application_name%3D` in the URL). So judge by the NUL, not by `sslkey`. An attacker can encode the parameter names (`d%62=`, `pg%73ql=`), but not the `%00`. So first collect every request line with `%00`, then decode each one:
 
 ```bash
 {
@@ -493,16 +524,18 @@ for line in sys.stdin:
         q = urllib.parse.parse_qs(part.split('?', 1)[1], keep_blank_values=True)
         db, user = ''.join(q.get('db', [])), ''.join(q.get('username', []))
         if '\x00' in db:
-            attack = 'yes' if 'sslkey' in user.lower() else 'partial'
-            print(f"{where}\tattack={attack}\tpgsql={','.join(q.get('pgsql', [])) or '-'}\tusername={user[:200]!r}\t{raw[:600]}")
+            attack = 'yes' if q.get('pgsql') else 'partial'
+            note = 'sslkey_in_username' if 'sslkey' in user.lower() else '-'
+            print(f"{where}\tattack={attack}\tnote={note}\tpgsql={','.join(q.get('pgsql', [])) or '-'}\tusername={user[:200]!r}\t{raw[:600]}")
             break
 EOF
 python3 -I "$LOG_DIR/classify.py" < "$LOG_DIR/nul-requests.txt" | tee "$LOG_DIR/attack-requests.txt"
 ```
 
-- `attack=yes`: the decoded `db` has a NUL byte and the decoded `username` has `sslkey`. That is the attack.
-- `attack=partial`: a NUL byte in `db` without `sslkey`. A probe or a variant: report it as context, and look at its `pgsql=` server.
-- `pgsql=` is the decoded server Adminer was told to connect to. One that isn't your database is the attacker's server.
+- `attack=yes`: the decoded `db` has a NUL byte and the request names a `pgsql=` server. That is the attack, with or without `sslkey` in the URL.
+- `note=sslkey_in_username`: the options are in the URL too. It confirms the attack; its absence proves nothing, because they can be in the password.
+- `attack=partial`: a NUL byte in `db` without `pgsql=` (another driver, or a probe). Report it as context.
+- `pgsql=` is the decoded server Adminer was told to connect to. It can be **your own database**: any PostgreSQL server with SSL that Adminer can reach works (tested in our lab with an ordinary SSL-enabled PostgreSQL 17). A known server doesn't make the request harmless.
 
 Then record how far back each log goes. The search only covers what the logs still hold, and `kubectl logs` shows only the current log file of the current container:
 
@@ -521,24 +554,55 @@ A request line from the official image looks like this (from a lab run of the ad
 [Sun Dec 27 12:16:23 2026] [::ffff:172.22.0.4]:33856 [403]: POST /?pgsql=lab-visitor%3A15432&username=sslmode%3Drequire+sslcert%3D%2Fetc%2Fssl%2Fcerts%2Fca-certificates.crt+sslkey%3D%2Fproc%2Fself%2Ffd%2F6%3Ak+application_name%3Dz&db=a%00
 ```
 
-The status code doesn't tell you whether code ran: the same request got `403` from 6.3.2, where the code ran, and from 6.3.4, where it didn't.
+And the same attack with the options in the password; the code ran here too:
 
-Also list the servers named in **all** Adminer logins, not only in attack requests: `grep -ahoE '[?&]pgsql=[^& "]+' <log files> | sort | uniq -c | sort -rn`. The attack makes Adminer connect to a server the attacker names, so a `pgsql=` value that isn't one of your database hosts deserves a look.
-
-**4b. Outbound connections.** The attack needs Adminer's server to connect out to the attacker's host. Check firewall, VPC flow or proxy logs for connections from the Adminer container or host since `$SINCE` to addresses that are not your databases, on any port (the attacker chooses it).
-
-**4c. Files**
-
-```bash
-# Files changed in the web root since the advisory (compare with your deploy history)
-kubectl exec -n <ns> <pod> -c <container> -- php -r '$t = strtotime("2026-12-25 00:00 UTC");
-  foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator("/var/www", FilesystemIterator::SKIP_DOTS)) as $f)
-    if ($f->getMTime() >= $t) echo gmdate("c", $f->getMTime()), " ", $f->getOwner(), " ", $f, "\n";'
+```text
+[Sun Dec 27 15:10:19 2026] [::ffff:172.22.0.4]:36336 [403]: POST /?pgsql=lab-visitor%3A15432&username=application_name%3D&db=a%00
 ```
 
-The official image is Alpine, whose `find` doesn't support `-newermt`, so this uses PHP. `.adminer-init` changes at every container start; that is normal.
+The status code doesn't tell you whether code ran: the same request got `403` from 6.3.2, where the code ran, and from 6.3.4, where it didn't.
 
-On a `TAMPERED` or `MISMATCH` copy, diff the file against the official release of the same version to see what was added. A changed login function, a new `mail(`, `curl`, `file_put_contents` or `fsockopen` call, or a long encoded string are the signs of a login stealer.
+Also list the servers named in **all** Adminer logins, not only in attack requests: `grep -ahoE '[?&]pgsql=[^& "]+' <log files> | sort | uniq -c | sort -rn`. A server that isn't one of yours deserves a look, but a known one proves nothing: the attack works against your own SSL-enabled database too.
+
+**4b. Outbound connections (supporting evidence only).** The attack doesn't need a server the attacker owns. In our lab it also ran with Adminer pointed at an ordinary SSL-enabled PostgreSQL server, and at Adminer's own `127.0.0.1:8080` with the option `sslnegotiation=direct`. So a clean result here proves nothing. A connection from the Adminer container or host since `$SINCE` to an address that isn't one of your databases, on any port, supports a finding; check firewall, VPC flow or proxy logs.
+
+**4c. Files and processes**
+
+Run both checks in every Adminer container (for plain Docker, use the same `php -r` commands with `docker exec`). They only read. On a host, run the file check with `ssh`, and list the web server user's processes with `ps -fu www-data`.
+
+```bash
+# Files changed since the advisory (web roots, /tmp, /dev/shm). Skips PHP session files and, in the official image, root-owned files
+while read -r ns pod c image; do
+  kubectl exec -n "$ns" "$pod" -c "$c" -- php -r '$since = strtotime("2026-12-25 00:00 UTC");
+    foreach (["/var/www", "/usr/share/adminer", "/srv", "/app", "/tmp", "/dev/shm"] as $r) if (is_dir($r))
+      foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($r, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::LEAVES_ONLY, RecursiveIteratorIterator::CATCH_GET_CHILD) as $f)
+        if ($f->getMTime() >= $since && strpos($f->getFilename(), "sess_") !== 0 && !(getenv("ADMINER_DOWNLOAD_SHA256") && $f->getOwner() === 0)) echo gmdate("Y-m-d\TH:i:s\Z", $f->getMTime()), " uid=", $f->getOwner(), " size=", $f->getSize(), " ", $f, "\n";' 2>/dev/null \
+    | sed "s|^|$ns/$pod/$c\t|"
+done < "$LOG_DIR/candidates.txt" | tee "$LOG_DIR/recent-files.txt"
+
+# Running processes, read from /proc so it works where ps is missing; a finished child that nobody collected shows as state=Z and [name]
+while read -r ns pod c image; do
+  kubectl exec -n "$ns" "$pod" -c "$c" -- php -r '$me = getmypid();
+    foreach (glob("/proc/[0-9]*") as $p) { $pid = basename($p); $st = (string) @file_get_contents("$p/status"); if ($pid == $me || $st === "") continue;
+      preg_match("/^Name:\s+(.*)$/m", $st, $n); preg_match("/^State:\s+(\S)/m", $st, $s); preg_match("/^PPid:\s+(\d+)/m", $st, $pp); preg_match("/^Uid:\s+(\d+)/m", $st, $u);
+      $cmd = trim(str_replace("\0", " ", (string) @file_get_contents("$p/cmdline")));
+      echo "pid=$pid ppid=", $pp[1] ?? "?", " uid=", $u[1] ?? "?", " state=", $s[1] ?? "?", " exe=", @readlink("$p/exe") ?: "?", " cmd=", $cmd !== "" ? $cmd : "[" . ($n[1] ?? "?") . "]", "\n"; }' 2>/dev/null \
+    | sed "s|^|$ns/$pod/$c\t|"
+done < "$LOG_DIR/candidates.txt" | tee "$LOG_DIR/process-check.txt"
+```
+
+How to read them:
+
+- **`recent-files.txt`:** every line is a compromise sign unless it is one of these, or `inventory.txt` explains it (a deploy, a mounted volume, your own upload):
+  - `.adminer-init` and `plugins-enabled/*.php` in the web root: the official image's entrypoint writes them at every start, and Phase 2 checks the plugin files;
+  - Adminer's own files in the temp directory: `adminer-invalid*` or `adminer.invalid*` (failed logins), `adminer.key`, `adminer.version`.
+
+  In the official image the command leaves out root-owned files: the image ships them (the 6.3.4 image's files are dated 2026-12-25 and 2026-12-26), and the web user can't create root-owned files.
+
+  A new file in `/tmp` or `/dev/shm`, or a `.user.ini` or `.htaccess` in the web root, is typical of an attacker. A leftover `/tmp/php…` file is PHP's temporary copy of a request body, which PHP deletes when the request ends; it stays only if the request never finished. In our lab an attack request that hung left the attacker's library there. Keep it as evidence. The official image is Alpine, whose `find` doesn't support `-newermt`, so this uses PHP.
+- **`process-check.txt`:** a healthy official image runs only PHP: `php -S [::]:8080 -t /var/www/html` as PID 1 (standalone), or a `php-fpm: master process` with `php-fpm: pool www` children (`fastcgi`). Anything else is a compromise sign: a shell, `sleep`, `nc`, `curl`, `python`, `perl`, a binary in `/tmp`, an `exe=` under `/tmp` or `/dev/shm` or marked `(deleted)`, a second `php -S` process, or a `state=Z` process shown as `[name]`. In the standalone image PHP runs as PID 1 and doesn't collect finished children, so a payload that ran in the background leaves such a line until the container restarts (seen in our lab). In other images, expect only the web server (`apache2`, `httpd`, `nginx`), PHP and the image's init process. A clean result proves nothing: a payload that ran in the foreground and finished leaves no process.
+
+On a `TAMPERED` or `MISMATCH` copy, diff the file against the official release of the same version to see what was added. A changed login function, a new `mail(`, `curl`, `file_put_contents` or `fsockopen` call, or a long encoded string are the signs of a login stealer. A `.user.ini` or `.htaccess` with `auto_prepend_file` makes PHP run another file before every request, without changing Adminer.
 
 **4d. If an instance shows compromise signs**
 
@@ -557,7 +621,7 @@ On a `TAMPERED` or `MISMATCH` copy, diff the file against the official release o
    - Single file: download `adminer-6.3.4.php` from the GitHub release and check its SHA-256 against the release page. `adminer-6.3.4.php` is `97c850d110c9b3207ccdea5f83c6314f2e4faacff2607e9d9d143ac89a826b70`, the same hash the official image checks.
    - Composer: `composer require 'vrana/adminer:^6.3.4'`.
    - Debian/Ubuntu package: until your release ships a fix, replace it with the upstream file or the official image.
-2. **If you can't upgrade today:** make the login page reachable only from trusted addresses (VPN, office), or stop the container. The advisory also suggests HTTP authentication in front of Adminer or refusing requests with `%00` in the query string, but notes these workarounds are **not tested**. The `login-ip` plugin does **not** help.
+2. **If you can't upgrade today:** make the login page reachable only from trusted addresses (VPN, office), or stop the container. Blocking Adminer's outbound traffic is **not** enough: the attack works against any SSL-enabled PostgreSQL server Adminer can reach, including your own. The advisory also suggests HTTP authentication in front of Adminer or refusing requests with `%00` in the query string, but notes these workarounds are **not tested**. The `login-ip` plugin does **not** help.
 3. **Remove `pdo_pgsql` if you don't need PostgreSQL**, or use a MySQL-only build. The attack needs the PostgreSQL PDO driver.
 4. **Don't leave Adminer running.** It is a powerful tool with a history of serious flaws. Start it when needed, keep it off the internet, and remove it from images that don't need it.
 5. **Verify after deploying.** Run `adminer-check.php` again against the running container, and Phase 3 against its URL.
@@ -576,12 +640,14 @@ Record one row per Adminer instance:
 | `verdict` | |
 | `pgsql_driver` / `pdo_pgsql` | |
 | `image_hash` / `tamper` / `dpkg -V` | match / MISMATCH / n/a |
-| `unexpected_php` (official image) | none / list |
+| `unexpected_files` (official image) / `php_config` | none / list |
+| Recent files (`recent-files.txt`) | none / list |
+| Unexpected processes (`process-check.txt`) | none / list |
 | Login page reachable (Phase 3 status) | 200 / 401 / 403 / no |
 | Attack requests since 2026-12-25? | yes / partial / no / logs not kept |
 | Logs cover from | earliest timestamp per source |
 | Unknown `pgsql=` servers in logs? | list |
-| Unexpected outbound connections? | yes / no / not checked |
+| Unexpected outbound connections? (supporting only) | yes / no / not checked |
 | Upgraded to 6.3.4 and recreated? When? | |
 | Re-checked after deploy? | yes / no |
 | Passwords and secrets rotated? | yes / no / n/a |
@@ -597,11 +663,11 @@ Record one row per Adminer instance:
 - **php-fpm logs don't show the query string.** In a lab run of the `fastcgi` image behind nginx, php-fpm logged only `"GET /" 403`, while nginx logged the full line with `db=a%00`. Search the web server or ingress logs in front of php-fpm, not the php-fpm container's.
 - **GitHub code search misses committed `adminer.php` files.** Files over 384 KB aren't searchable, and a compiled Adminer is 210–600 KB. Use the clone-and-grep step in Phase 1a, and Phase 2 on running containers.
 - **Distribution packages don't match the GitHub release.** Debian builds its own `adminer.php` (the trixie package's file differs from the upstream 5.2.1 build), so Phase 2d reports `USE_PACKAGE_CHECK`. Use `dpkg -V adminer`.
-- **In the official image the web user can add files to the web root.** `/var/www/html` is owned by `adminer` with mode `1777`, and `index.php` loads every file in `plugins-enabled/`, which `adminer` also owns. A login stealer can sit in a new plugin file without changing `adminer.php`, so the check lists any such file in `unexpected_php=`. If you mount your own plugins into `plugins-enabled/`, they show up there too; record them in the inventory.
+- **In the official image the web user can add files to the web root.** `/var/www/html` is owned by `adminer` with mode `1777`, and `index.php` loads every file in `plugins-enabled/`, which `adminer` also owns. A login stealer can sit in a new plugin file without changing `adminer.php`, so the check lists any such file in `unexpected_files=`. If you mount your own plugins into `plugins-enabled/`, they show up there too; record them in the inventory.
 - **GitHub code search needs an owner.** In our tests, `gh search code` with `--filename` and no `--owner` returned nothing even for common terms such as `react`. With `--owner` the same searches worked.
 - **Most `adminer` code hits are noise.** Docs, security wordlists and scanner rules mention Adminer without running it. Classify each hit (Phase 1a table).
-- **A `%00` alone is not the attack.** Scanners and fuzzers send `%00` to many URLs. The attack needs a NUL in `db` and `sslkey` in `username`, so Phase 4a decodes every `%00` request before judging it. Don't grep for `db=` and `sslkey` directly: PHP decodes parameter names too, so `d%62=a%00&user%6eame=ssl%6Bey…` works and matches neither.
+- **A `%00` alone is not the attack.** Scanners and fuzzers send `%00` to many URLs. The attack needs a NUL in `db` of a `pgsql=` request, so Phase 4a decodes every `%00` request before judging it. Don't require `sslkey`: it can be in the password, which travels in the POST body and isn't logged. Don't grep for `db=` directly: PHP decodes parameter names too, so `d%62=a%00` works and doesn't match.
 - **Recreating a container deletes its log.** `kubectl logs` shows only the current file of the current and previous container, and Debian compresses rotated access logs (`access.log.2.gz`), which plain `grep` can't read. Collect logs, including the ingress and any central log store, before upgrading, and record how far back they go in `log-coverage.txt`.
 - **Alpine's `find` has no `-newermt`.** In the official image `find -newermt` fails with `unrecognized`, and a hidden error looks like a clean result. Phase 4c uses PHP instead.
 - **Older releases have no file digests in the GitHub API.** For them, Phase 2d downloads the release files and hashes them. Language builds of old releases (`adminer-4.8.1-de.php` and others) are many; a `MISMATCH` on an old version may be a language build you don't have. Check the file's language before calling it tampered.
-- **No published IOCs.** No attacks in the wild have been reported, and no attacker addresses published. A clean log search is not proof: rely on the version, the file hashes and the outbound connections.
+- **No published IOCs.** No attacks in the wild have been reported, and no attacker addresses published. A clean log search is not proof: rely on the version, the file hashes, recent files and running processes. Outbound connections only support a finding, because the attack works against your own database too.

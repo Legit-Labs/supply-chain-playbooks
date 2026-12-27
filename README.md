@@ -34,27 +34,31 @@ Each playbook produces:
 Anyone who can open the login page of **Adminer 6.3.3 or older** can run code on the
 web server **without logging in** (Critical, CVSS 9.8, no CVE). Adminer connects to
 the server the visitor names before it checks the login, and its PDO PostgreSQL driver
-lets a NUL byte in the database name turn the user name into libpq options; `sslkey`
-then makes OpenSSL load a file uploaded in the same request. Needs `pdo_pgsql`, outbound
-access to the attacker's host, a temp directory without `noexec` and OpenSSL 3.x: the
-official `adminer` Docker image meets all four. **6.3.4** fixes it; the image's `5`
+lets a NUL byte in the database name turn the user name or password into libpq options;
+`sslkey` then makes OpenSSL load a file uploaded in the same request. Needs `pdo_pgsql`,
+a temp directory without `noexec`, OpenSSL 3.x and any SSL-enabled PostgreSQL server
+Adminer can reach (your own works; no attacker server needed): the official `adminer`
+Docker image meets them all. **6.3.4** fixes it; the image's `5`
 tags have no fix. No attacks in the wild reported, no IOCs published.
 
 - [Playbook](adminer_pdo_pgsql_rce/playbook.md): org-wide discovery (code search,
   `composer.lock`, clone-and-grep for committed `adminer.php`, running pods); a read-only
   `adminer-check.php` that finds every Adminer copy, reads its version, checks for the
   PostgreSQL driver and `pdo_pgsql`, and in the official image compares `adminer.php`
-  and every plugin file with what the image ships; release-hash, Composer-tree and
-  `dpkg -V` tamper checks; login-page reachability; a log search that decodes every
+  and every plugin file with what the image ships, plus `.user.ini` / `.htaccess` files
+  that prepend code; release-hash, Composer-tree and `dpkg -V` tamper checks; login-page reachability; a log search that decodes every
   `%00` request (encoded parameter names included) and records how far back the logs
-  go; and remediation. Dry-run: the advisory's proof of concept against `adminer:6.3.2`
+  go; recent files and running processes in each container; and remediation. Dry-run: the advisory's proof of concept against `adminer:6.3.2`
   (code ran) and `6.3.4` (blocked); the check script on official images 4.8.1, 5.5.1,
   6.3.2, 6.3.4 and 6.3.2-fastcgi, a renamed full build, the MySQL-only build, the Debian
   trixie package, a Composer vendor tree, PHP 7.0 syntax, five `.ini` spellings, a
   changed `adminer.php`, a planted plugin, an edited plugin and a deep planted file; the
   release-hash loop on 4.8.1 – 6.3.4 with a simulated failed download; php-fpm vs nginx
   logging; the log decoder on a real attack, an encoded attack, a probe and normal
-  logins; and eight evidence-review cases judged by fresh agents
+  logins; the attack with every option in the password, against an ordinary
+  SSL-enabled PostgreSQL 17, and against Adminer's own `127.0.0.1:8080`
+  (`sslnegotiation=direct`); a payload that left a running process, a zombie process,
+  files in `/tmp` and a `.user.ini`; and twelve evidence-review cases judged by fresh agents
 
 ---
 
