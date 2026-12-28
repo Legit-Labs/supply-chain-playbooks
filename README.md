@@ -29,6 +29,37 @@ Each playbook produces:
 
 ## Compromises
 
+### Apache ActiveMQ Classic pre-auth RCE via WebSocket subprotocol — CVE-2026-149118 (December 26, 2026)
+
+Anyone who can reach an ActiveMQ Classic **WebSocket connector** (`ws://` or `wss://`,
+port 61614 by default) can make the broker load a configuration file from their own
+server and run code, **without logging in** (Apache: critical). Affected: **5.14.0–5.19.12**
+and **6.0.0–6.4.0**, in the broker distribution, the `apache/activemq` and
+`apache/activemq-classic` images, and apps that embed `activemq-http`, `activemq-all` or
+`activemq-osgi` (the jars with the WebSocket code; `activemq-broker` alone is not affected). The configuration shipped up to 5.19.6 / 6.2.5 turns
+the WebSocket connector on; later releases ship it off, but upgraded brokers keep their
+old configuration. **5.19.13** and **6.4.1** fix it; `apache/activemq-classic` has no fixed
+tag. No attacks in the wild reported, no IOCs published.
+
+- [Playbook](activemq_ws_subprotocol_rce/playbook.md): org-wide discovery (code search
+  for broker packages, images and `ws://` connectors in configs and code, running pods
+  and hosts); a read-only `amq-check.sh` (sh/busybox) that finds every running or
+  installed broker and embedded copy, reads its version, the configuration it was
+  started with and its active WebSocket connectors and listening ports; an image check
+  for images without a shell; a safe probe that tells fixed (`400`) from affected
+  (`101`/`500`) WebSocket ports; log patterns, disk and process checks for a second
+  broker started inside the broker; and remediation. Dry-run: the attack against
+  official images 6.2.5, 5.19.6, 6.4.0 with WebSocket turned on and
+  `apache/activemq-classic:6.2.0` (each fetched the attacker's file before login) and
+  against 6.4.1 and 5.19.13 (rejected with `400`); the check script on those, on a broker
+  started with a custom config path or a `broker:(...)` URI, a stopped install, an
+  app-embedded broker, fat-jar, WAR, EAR and Quarkus copies, broker-only jars, a jar on a
+  separate mount, two broker versions in one install, a missing config, namespaced,
+  multi-line, single-quoted, commented and `${...}` connectors, 6.10.x and 5.12 installs;
+  the image check on four official images, a fixture image and a missing image; the probe
+  on every case; the log search on attacked and clean brokers and the web console's own
+  `vm://localhost` line; the Docker loop on a container without a shell.
+
 ### Adminer pre-auth RCE via PDO PostgreSQL — GHSA-ppcf-545x-q33p (December 25, 2026)
 
 Anyone who can open the login page of **Adminer 6.3.3 or older** can run code on the
