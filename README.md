@@ -65,8 +65,9 @@ tags have no fix. No attacks in the wild reported, no IOCs published.
 ### AdalFlow PyPI compromise — adalflow 1.1.5–1.1.13 steal credentials on import (December 24, 2026)
 
 An attacker uploaded nine malicious versions of **adalflow** (1.1.5–1.1.13) straight to
-PyPI between 21:48 and 23:36 UTC; PyPI took them down at about 00:00 UTC, and `adalflow`,
-`adalflow-runtime` and `adalflow-common` are all quarantined. `import adalflow` downloads and
+PyPI between 21:48 and 23:36 UTC. PyPI quarantined `adalflow`, `adalflow-runtime` and
+`adalflow-common` at about 00:00 UTC, but the files still download by direct link (a `uv.lock`
+pin still installs them) and Tencent's public mirror still serves them. `import adalflow` downloads and
 runs a stealer (AI-provider, cloud, Git, registry and CI secrets; GCP/Azure metadata tokens;
 browser data and wallets on laptops), which fell back to the PyPI description of the
 attacker-owned `adalflow-runtime` / `adalflow-common`. It leaves `zzzz_adlrt.pth` in
@@ -82,15 +83,17 @@ clean release.
   copy, the `.pth` hook in `site-packages` or `dist-packages`, payload cache, crontabs, root
   persistence, a Python process posing as `systemd-timesyn`, archives by SHA-256); an image
   check that lists files and reads crontabs without starting the container; pip caches,
-  mirrors and CI dependency caches; blast radius; and the order for removing the persistence.
+  internal and public mirrors and CI dependency caches; blast radius; and the order for removing
+  the persistence.
   Dry-run: harmless stand-in wheels for 1.1.4, 1.1.7 (`_bootstrap.py`), 1.1.11 (`_compat.py`),
   `adalflow-runtime` and `acme-internal` served from a local index with PyPI's cache headers;
   root and non-root infected hosts, Poetry and uv virtualenvs under `~/.cache`, system
   `dist-packages`, a clean host with decoys (`otherlib/_compat.py`, `distutils-precedence.pth`,
   the real `systemd-timesyncd`, a private `acme-internal`, a harmless `/tmp/.c`), pip and uv
-  caches, three images and a missing one, real pip and uv output for the quarantined project,
+  caches, three images and a missing one, real pip and uv output for the quarantined project (and `uv sync --frozen` still installing it
+  from a lock),
   re-run attempts, the repo scan in bash and zsh, code search against a real org, a wrong org
-  name and a bad token, and nine evidence-review cases judged by fresh agents.
+  name and a bad token, and eleven evidence-review cases judged by fresh agents.
 
 ---
 

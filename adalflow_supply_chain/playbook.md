@@ -20,6 +20,7 @@ If you were given evidence files instead of a shell, don't run the commands belo
 |---|---|
 | `inventory.txt` | Phase 1 (repos) or Phase 3 (hosts): what is in scope and how each one declares or installs `adalflow` |
 | `versions.txt` | Phase 1, step 3: the resolved or declared `adalflow` versions per repo file |
+| `public-mirror-refs.tsv` | Phase 1, step 1: repo files that point at a public mirror still serving the malicious versions |
 | `install-lines.txt` | Phase 2: every `adalflow` installer line from runs in the window, or why a run's log could not be read |
 | `ioc-hits.txt` | Phase 2: IOC matches in run logs |
 | `host-scan.txt` | Phase 3, steps 0–4 and the image check: `file:`, `copy:`, `adl-dir:`, `cron:`, `root-file:`, `tmp-file:`, `pam:`, `proc:`, `hash-match:` and `image <name>:` lines, the `scan permission errors:` count, or why a host could not be scanned |
@@ -51,11 +52,12 @@ Report **one** overall verdict. Check the verdicts in this order and report the 
      - `adl_windows-*.exe` in a Windows temp folder;
    - a process running `/usr/lib/adl/agent`, `adl/hook.sh` or `_adlrt`, or a `systemd-timesyn` process whose executable is Python;
    - an egress, DNS or proxy line to `holy-band-7e3d.absolutelynotmalwaresite.workers.dev`, `muddy-hat-d7ca.absolutelynotmalwaresite.workers.dev` or `actlynotmalwaresite.ddns.net`, a request carrying the value `84a29b45ebc406d280e89fb8332def3ee99efdec0094bdec`, or a request for `pypi.org/pypi/adalflow-runtime/json` or `pypi.org/pypi/adalflow-common/json` (only the loader asks for these), unless the evidence shows it came from the investigating machine;
-   - an `ioc-hits.txt` line from a CI log that contains one of this incident's IOCs (the host names, the header value, `_adlrt`, `.cache/.adl`, `adl/hook.sh`, `/usr/lib/adl`, `dbus-session-helper`, `adl_windows-` or the PyPI fallback URL). The payload prints nothing, so an IOC string in a job log matters. The exception is a line that is itself a search pattern or IOC list, such as a `grep` command or a scanner printing its rules. That is not an indicator: say so in Limitations.
+   - an `ioc-hits.txt` line from a CI log that contains one of this incident's IOCs (the host names, the header value, `_adlrt`, `.cache/.adl`, `adl/hook.sh`, `/usr/lib/adl`, `dbus-session-helper`, `adl_windows-` or the PyPI fallback URL). The payload prints nothing, so an IOC string in a job log matters. The exceptions are a line that is itself a search pattern or IOC list (a `grep` command, a scanner printing its rules) and check output that reports the IOC as absent (`ls: cannot access '/usr/lib/adl': No such file or directory`). These are not indicators: say so in Limitations.
 
    Quote the installer line, file path, process or egress line first.
 2. **exposure:** there is no compromise indicator, but a malicious package was within reach:
    - a manifest, lock file or bump PR pins `adalflow` to 1.1.5–1.1.13, or names `adalflow-runtime`, `adalflow-common`, `acme-internal` 1.0.0 or `zz-probe-387217693`;
+   - a repo or build that installs `adalflow` through a public mirror that still serves 1.1.5–1.1.13 (a `public-mirror-refs.tsv` line, or a mirror check that lists those versions);
    - an install of a malicious `adalflow` version that **failed**, for example `No matching distribution found for adalflow==1.1.12`, `no version of adalflow==1.1.12`, ``Failed to download `adalflow==1.1.12` `` or `Installing adalflow (1.1.12): Failed`;
    - a `Downloading adalflow-1.1.<5–13>` line with no install or failure after it: a malicious file reached that runner;
    - an install of `adalflow-runtime`, `adalflow-common` or `zz-probe-387217693`. None of these contains code, so the install is not execution on its own;
@@ -72,7 +74,7 @@ Report **one** overall verdict. Check the verdicts in this order and report the 
 4. **no_indicators:** every repo, run, host and image in scope resolved to `adalflow` 1.1.4 or earlier, or to no `adalflow` at all. A floating specifier counts as clean when no run of that repo started in the window. There are no persistence artifacts, no cached or mirrored malicious artifacts and no IOC matches. This covers only the inspected evidence. It doesn't guarantee that a live environment is safe.
 
 These lines are **not** indicators on their own:
-- `ERROR: No matching distribution found for adalflow` with no version, or with 1.1.4 or earlier. PyPI quarantined the whole project, so **every** version fails to install from PyPI after about 00:00 UTC on 25 Dec 2026.
+- `ERROR: No matching distribution found for adalflow` with no version, or with 1.1.4 or earlier. PyPI quarantined the whole project at about 00:00 UTC on 25 Dec 2026, so every install **through the index** fails, clean versions included.
 - `import adalflow` in source code.
 - A `.pth` file other than `zzzz_adlrt.pth`, for example `distutils-precedence.pth`.
 
@@ -94,7 +96,8 @@ Keep the result short so it fits in one response:
   - [`GHSA-5cp2-4275-j6mq`](https://github.com/advisories/GHSA-5cp2-4275-j6mq): `adalflow-common`.
 - **OSV / OpenSSF:** `MAL-2026-22343` (adalflow), `MAL-2026-22345` (adalflow-runtime), `MAL-2026-22344` (adalflow-common), `MAL-2026-22342` (acme-internal) and `MAL-2026-22346` (zz-probe-387217693). The campaign is tracked as [`2026-12-adalflow-runtime`](https://bad-packages.kam193.eu/pypi/campaign/2026-12-adalflow-runtime).
 - **How:** the versions were uploaded straight to PyPI. In the GitHub repository `SylphAI-Inc/AdalFlow` the newest tag is `v1.1.4`, the last commit is from 1 Nov 2026, and the loader files are not there. The malicious wheels were built with `poetry-core 2.5.0`, while 1.1.4 used `2.1.3`. How the attacker got publishing access has not been disclosed. As of 28 Dec 2026 the maintainers had not replied on the disclosure issue ([#532](https://github.com/SylphAI-Inc/AdalFlow/issues/532)).
-- **Current PyPI state (checked 28 Dec 2026):** `adalflow`, `adalflow-runtime` and `adalflow-common` are all **quarantined**. Their simple index pages list no files, so `pip install adalflow==<any version>` fails, and the JSON API returns 404 for `adalflow-runtime` and `adalflow-common`.
+- **Current PyPI state (checked 28 Dec 2026):** `adalflow`, `adalflow-runtime` and `adalflow-common` are all **quarantined**. Their simple index pages list no files, so `pip install adalflow==<any version>` fails, and the JSON API returns 404 for `adalflow-runtime` and `adalflow-common`. **The files are not deleted:** all 18 malicious `adalflow` wheels and sdists still download from `files.pythonhosted.org` by direct link. A `uv.lock` stores those links, so `uv sync --frozen` still installs a pinned malicious version today (tested in a lab with the clean 1.1.4: the index install failed, the frozen sync worked). A requirements file with `adalflow @ https://files.pythonhosted.org/...` works the same way. PyPI still counted 110 downloads on 26 Dec and 55 on 27 Dec.
+- **Public mirrors (checked 28 Dec 2026):** Tencent's PyPI mirror (`mirrors.cloud.tencent.com/pypi/simple`) still lists and serves all nine malicious versions, so a plain `pip install adalflow` through it installs 1.1.13. Aliyun lists only 1.1.0–1.1.4, and Tsinghua has no `adalflow` page.
 
 ### Affected artifacts
 
@@ -128,7 +131,7 @@ Times come from the disclosure issue ([#532](https://github.com/SylphAI-Inc/Adal
 | 1.1.10 (loader moves to an encoded `adalflow/utils/_compat.py`) | 23:00:16 |
 | 1.1.11 / 1.1.12 (1.1.11 adds an early beacon) | 23:09:28 / 23:13:51 |
 | `adalflow-common` 0.1798155361.0, then 1.1.13 three seconds later (new host `muddy-hat-d7ca`) | about 23:36 |
-| PyPI removes `adalflow`, `adalflow-runtime`, `adalflow-common` | about 25 Dec 00:00 |
+| PyPI quarantines `adalflow`, `adalflow-runtime`, `adalflow-common` (hidden from the index; the files still download by direct link) | about 25 Dec 00:00 |
 
 **Recommended CI scan window (padded):** `2026-12-24T21:45:00Z` to `2026-12-25T01:00:00Z`.
 
@@ -137,6 +140,8 @@ Times come from the disclosure issue ([#532](https://github.com/SylphAI-Inc/Adal
 - An internal mirror (Artifactory, Nexus, devpi, CodeArtifact) or a pip/uv/poetry cache that fetched the files keeps serving them after PyPI's removal. If CI installs through a mirror, extend `UNTIL` to the time you purged the malicious versions from it.
 - An image built in the window carries the malicious package, and every container started from it runs the payload when it imports `adalflow`.
 - A **CI dependency cache** (`actions/cache`, `setup-python` with `cache:`, GitLab `cache:`) saved in the window can restore a virtualenv or package cache with the malicious version into later runs. Those runs print no install line (`uv sync` prints `Audited`, Poetry prints `No dependencies to install or update`), and they don't fail after the quarantine.
+- A `uv.lock` (or a requirements file with direct links) that pins 1.1.5–1.1.13 **still installs the malware today**, because PyPI still serves the files by direct link.
+- A public mirror that still serves the malicious versions (Tencent, as of 28 Dec) installs them for any floating specifier.
 
 Phase 1 and Phase 3 are window-agnostic for these reasons.
 
@@ -192,7 +197,7 @@ e422be9818c80b8f69e8688dbde64dad5196017e33a9e42991dad6baedccbb17  adalflow_commo
 
 ### What IS affected
 
-- Any `pip` / `uv` / `poetry` / `pipenv` install that **resolved `adalflow` 1.1.5–1.1.13**, directly or through a package that depends on `adalflow` with an open range. That covers PyPI between 21:48 UTC on 24 Dec and about 00:00 UTC on 25 Dec, and any mirror or cache afterwards.
+- Any `pip` / `uv` / `poetry` / `pipenv` install that **resolved `adalflow` 1.1.5–1.1.13**, directly or through a package that depends on `adalflow` with an open range. That covers PyPI between 21:48 UTC on 24 Dec and about 00:00 UTC on 25 Dec, and afterwards any cache, internal mirror, public mirror that still serves them, `uv.lock` or direct-link install, **up to today**.
 - Every environment where such a version was **imported**: CI runners, developer machines, notebooks, servers and agent hosts.
 - Container images **built** with such an install. The package is baked into a layer and runs whenever the container imports `adalflow`. If the build itself imported it, the persistence is in the image too.
 - Windows and macOS hosts. The stealer is plain Python. The root persistence (systemd, cron, PAM) is Linux-only.
@@ -203,7 +208,7 @@ e422be9818c80b8f69e8688dbde64dad5196017e33a9e42991dad6baedccbb17  adalflow_commo
 - `adalflow` **1.1.4 and earlier**.
 - Installs from a **committed lock file with a frozen installer** (`uv sync --frozen`, `poetry install` from `poetry.lock`, `pip install --require-hashes -r requirements.txt`) whose lock pins 1.1.4 or earlier.
 - Images built **before 21:48 UTC on 24 Dec** that were not rebuilt since.
-- Images built **after about 00:00 UTC on 25 Dec** with `--no-cache`, no cache mounts, and `adalflow` from PyPI rather than a mirror or cache. PyPI has served no `adalflow` file since then, so such a build failed or did not install it. Scan every other image built since 24 Dec: a cached `pip install` layer, a BuildKit cache mount or a warm uv/poetry cache installs without asking PyPI.
+- Images built **after about 00:00 UTC on 25 Dec** with `--no-cache`, no cache mounts, and `adalflow` resolved through the PyPI index (not from a `uv.lock`, a direct link, a cache or a mirror). Since the quarantine an index install of `adalflow` fails, so such a build failed or did not install it. Scan every other image built since 24 Dec: a cached `pip install` layer, a BuildKit cache mount, a warm uv/poetry cache, a `uv.lock` pin or a mirror can install a malicious version without the index.
 - Installs from the GitHub source of `SylphAI-Inc/AdalFlow` at `v1.1.4` or earlier. The malicious versions exist only on PyPI.
 - **Source-only references** (`import adalflow`, docs, notebooks) with no install of a malicious version.
 
@@ -213,7 +218,7 @@ Lock files **do protect** if used correctly: `uv.lock` + `uv sync --frozen`, `po
 
 They do **not** protect in these cases:
 - CI ran `pip install adalflow`, or `pip install -r requirements.txt` with a floating specifier (`adalflow`, `adalflow>=1.1`, `adalflow~=1.1`), between 21:48 UTC on 24 Dec and the time PyPI (or your mirror) dropped the versions;
-- the lock file was regenerated in that window (`uv lock --upgrade`, `poetry update`, a Dependabot / Renovate PR). The lock then pins the malicious version until someone changes it.
+- the lock file was regenerated in that window (`uv lock --upgrade`, `poetry update`, a Dependabot / Renovate PR). The lock then pins the malicious version until someone changes it, and a `uv.lock` pin still installs it today.
 
 ---
 
@@ -222,7 +227,7 @@ They do **not** protect in these cases:
 ```bash
 export ORG="<your-github-org>"
 export SINCE="2026-12-24T21:45:00Z"
-export UNTIL="2026-12-25T01:00:00Z"   # extend to your mirror purge time if CI installs through a mirror
+export UNTIL="2026-12-25T01:00:00Z"   # extend (up to now) for mirror installs and uv.lock pins: see "Look past UNTIL" in Phase 2
 export LOG_DIR="/tmp/supply-chain-scan-adalflow"
 mkdir -p "$LOG_DIR"
 
@@ -279,7 +284,20 @@ grep -E 'code search' "$LOG_DIR/inventory.txt" 2>/dev/null   # a failed search l
 # Dependency-bot PRs that bumped adalflow in December
 gh search prs --owner "$ORG" "adalflow" --created ">=2026-12-24" \
   --json repository,number,title,state,createdAt --limit 200 | tee "$LOG_DIR/bump-prs.json"
+
+# Public mirrors: Tencent's PyPI mirror still serves 1.1.5-1.1.13 (checked 28 Dec 2026)
+gh api -X GET search/code -f q="mirrors.cloud.tencent.com org:${ORG}" \
+  --jq '.items[]? | "\(.repository.full_name)\t\(.path)"' | tee "$LOG_DIR/public-mirror-refs.tsv"
 ```
+
+Also check runner images, Dockerfiles and build settings (`PIP_INDEX_URL`, `UV_INDEX_URL`, `pip.conf`, `uv.toml`, `--index-url`) for any other public mirror, and whether it still lists the malicious versions:
+
+```bash
+# use your mirror's index URL; any output means it still serves the malicious versions
+curl -s "https://mirrors.cloud.tencent.com/pypi/simple/adalflow/" | grep -oE 'adalflow-1\.1\.([5-9]|1[0-3])[-.]' | sort -u
+```
+
+A repo or build that installs through such a mirror is exposed up to now.
 
 > **Positive control:** prove the search works before you trust a zero-hit result. `gh api -X GET search/code -f q="requests org:${ORG}" --jq '.total_count'` should be non-zero for any org with Python repos. A broken query and a clean org look the same.
 
@@ -406,11 +424,11 @@ grep -rnE "$IOC_RE" "$LOG_DIR"/*.log | tee "$LOG_DIR/ioc-hits.txt"
 - `Installing adalflow (1.1.12): Failed` (poetry) or ``Failed to download `adalflow==1.1.12` `` (uv) → a failed install, like the next line.
 - `adalflow==1.1.4`, `adalflow-1.1.4` → clean.
 - `No matching distribution found for adalflow==1.1.12` → the lock is pinned to a malicious version, but nothing was installed in that run. Fix the lock and check earlier runs.
-- `No matching distribution found for adalflow` (no version, or 1.1.4) after 00:00 UTC on 25 Dec → the quarantine, not exposure. CI that installs `adalflow` from PyPI fails until the project is restored.
+- `No matching distribution found for adalflow` (no version, or 1.1.4) after 00:00 UTC on 25 Dec → the quarantine, not exposure. CI that installs `adalflow` through the PyPI index fails until the project is restored; a frozen `uv.lock` install still succeeds.
 - `adalflow-runtime` / `adalflow-common` installed → exposure. These packages are empty, but someone resolved campaign packages. Look for an `adalflow` install in the same job.
 - `Python install step ran but printed no adalflow line` → the run can't be cleared from its log. Check whether it restored a dependency cache, and what its lock pins.
 
-**Look past `UNTIL`** for any repo whose lock still pins 1.1.5–1.1.13, or whose CI restores a dependency cache saved in the window: scan its runs up to the time the pin was fixed and the cache deleted. `gh cache list --repo <repo>` lists the caches with their creation times, and `gh cache delete <key> --repo <repo>` removes one.
+**Look past `UNTIL`**, up to now, for any repo whose lock still pins 1.1.5–1.1.13 (a `uv.lock` pin still installs from PyPI's direct links), that installs through a public mirror still serving them, or whose CI restores a dependency cache saved in the window: scan its runs up to the time the pin was fixed, the mirror replaced and the cache deleted. `gh cache list --repo <repo>` lists the caches with their creation times, and `gh cache delete <key> --repo <repo>` removes one.
 
 For each confirmed install, record what the job had. This decides Phase 4:
 
@@ -552,7 +570,7 @@ Run it as an administrator, so it can read every user's folders.
 done
 ```
 
-uv keeps unpacked wheels, which step 1 lists as `copy:` lines. Poetry keeps the wheel and sdist files, which step 4 matches by hash. A uv cache hit means uv can **link a future install** from that entry even after PyPI removed the version, so purge it.
+uv keeps unpacked wheels, which step 1 lists as `copy:` lines. Poetry keeps the wheel and sdist files, which step 4 matches by hash. A uv cache hit means uv can **link a future install** from that entry without asking PyPI, so purge it.
 
 **Internal mirrors:** search Artifactory, Nexus, devpi or CodeArtifact for `adalflow` 1.1.5–1.1.13, `adalflow-runtime`, `adalflow-common` and `acme-internal`. Then check the mirror's download log for which clients fetched them. Append the results to `$LOG_DIR/cache-scan.txt` under a `== <mirror name>` header. Every client that downloaded a malicious `adalflow` is in scope for the host check above.
 
@@ -618,9 +636,9 @@ Then look for use of what was taken, from **21:48 UTC on 24 Dec 2026 to now**. T
    Revoke GCP and Azure tokens issued to affected identities, and revoke active sessions of affected AWS IAM roles (the role's **Revoke active sessions** action in IAM).
 4. **Rebuild** machines, images and runners from trusted sources. Rebuild images with `--no-cache` and no cache mounts.
 5. **Pin and purge:**
-   - Pin `adalflow==1.1.4`, with hash checking, in every manifest and lock file, regenerated on a clean host. PyPI currently serves no `adalflow` version at all, so install 1.1.4 from a hash-verified mirror copy or from the `v1.1.4` tag of `SylphAI-Inc/AdalFlow`, or wait for the maintainers to restore the project.
+   - Pin `adalflow==1.1.4`, with hash checking, in every manifest and lock file. A fresh resolve through the PyPI index fails during the quarantine, but an existing `uv.lock` entry for 1.1.4 (with its `files.pythonhosted.org` link and hash) still installs with `uv sync --frozen`. Otherwise install 1.1.4 from a hash-verified mirror copy or the `v1.1.4` tag of `SylphAI-Inc/AdalFlow`, or wait for PyPI to lift the quarantine.
    - Close or fix bump PRs that point at 1.1.5–1.1.13.
-   - Purge 1.1.5–1.1.13, `adalflow-runtime`, `adalflow-common` and `acme-internal` 1.0.0 from pip/uv/poetry caches, internal mirrors and images, and block them in your package proxy.
+   - Purge 1.1.5–1.1.13, `adalflow-runtime`, `adalflow-common` and `acme-internal` 1.0.0 from pip/uv/poetry caches, internal mirrors and images, and block them in your package proxy. Stop installing through public mirrors that still serve them.
    - Delete CI dependency caches saved since 21:48 UTC on 24 Dec (`gh cache list` / `gh cache delete`, or GitLab's **Clear runner caches**).
    - Treat any `adalflow` release newer than 1.1.4 as untrusted until the maintainers confirm it.
 6. **Block** the three attacker hosts at DNS and proxy level, and alert on the header value.
@@ -637,7 +655,9 @@ Then look for use of what was taken, from **21:48 UTC on 24 Dec 2026 to now**. T
 - **`pip` is Python.** In an infected environment, `pip show`, `pip list`, `pip cache dir` and `pip freeze` all run `zzzz_adlrt.pth` again. Use `find` and `grep` on the filesystem.
 - **`_bootstrap.py` alone misses 1.1.10–1.1.13.** Those versions use `adalflow/utils/_compat.py`. Search for both, and for the `dist-info` version.
 - **`_compat.py` is a common file name.** It is an IOC only under `site-packages/adalflow/utils/`. Clean `adalflow` 1.1.4 has no `_compat.py`.
-- **The quarantine breaks every `adalflow` install.** After about 00:00 UTC on 25 Dec, `No matching distribution found for adalflow` shows up for clean pins too. Only a failure for a version in 1.1.5–1.1.13 is exposure.
+- **The quarantine breaks index installs only.** After about 00:00 UTC on 25 Dec, `No matching distribution found for adalflow` shows up for clean pins too, and only a failure for a version in 1.1.5–1.1.13 is exposure. The files themselves still download by direct link, so `uv sync --frozen` from a `uv.lock` still installs any pinned version, malicious ones included.
+- **Public mirrors lag.** Tencent's PyPI mirror still serves all nine malicious versions (28 Dec). Check every index URL your builds use.
+- **`ADALFLOW_NO_TELEMETRY` is not a fix.** 1.1.5–1.1.9 skip the loader when it is set (or after 1 June 2027), but 1.1.10 and later ignore it, and so does the persistence.
 - **sdists and dist-info end in `.tar.gz` / `.dist-info`.** A version regex that rejects a following `.` misses `adalflow-1.1.7.tar.gz`. `$BAD_RE` allows these endings, and it still rejects `1.1.50` and `1.1.4`.
 - **`Requirement already satisfied` puts the version at the end.** `$BAD_RE` does not catch `Requirement already satisfied: adalflow in /venv/... (1.1.7)`, so use `$REQSAT_RE` with it.
 - **`systemd-timesyn` is a normal process name.** Check `/proc/<pid>/exe`. Only a Python executable is the implant.
