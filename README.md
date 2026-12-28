@@ -62,6 +62,38 @@ tags have no fix. No attacks in the wild reported, no IOCs published.
 
 ---
 
+### AdalFlow PyPI compromise — adalflow 1.1.5–1.1.13 steal credentials on import (December 24, 2026)
+
+An attacker uploaded nine malicious versions of **adalflow** (1.1.5–1.1.13) straight to
+PyPI between 21:48 and 23:36 UTC; PyPI took them down at about 00:00 UTC, and `adalflow`,
+`adalflow-runtime` and `adalflow-common` are all quarantined. `import adalflow` downloads and
+runs a stealer (AI-provider, cloud, Git, registry and CI secrets; GCP/Azure metadata tokens;
+browser data and wallets on laptops), which fell back to the PyPI description of the
+attacker-owned `adalflow-runtime` / `adalflow-common`. It leaves `zzzz_adlrt.pth` in
+`site-packages`, a `# adalflow` crontab line and, as root on Linux, a `dbus-session-helper`
+service, cron job and PAM hook. `acme-internal` 1.0.0 carries a loader too. 1.1.4 is the last
+clean release.
+
+- [Playbook](adalflow_supply_chain/playbook.md): org-wide discovery (paced code search on
+  dependency and build files that records failed or incomplete searches, plus direct reads of
+  large lock files that code search does not index); a CI-log scan of every run attempt for
+  pip, uv and poetry install, update and failed-install lines, quiet installs and IOCs; a
+  shell-only host check that starts with a no-sudo PAM check (package files labelled live or
+  copy, the `.pth` hook in `site-packages` or `dist-packages`, payload cache, crontabs, root
+  persistence, a Python process posing as `systemd-timesyn`, archives by SHA-256); an image
+  check that lists files and reads crontabs without starting the container; pip caches,
+  mirrors and CI dependency caches; blast radius; and the order for removing the persistence.
+  Dry-run: harmless stand-in wheels for 1.1.4, 1.1.7 (`_bootstrap.py`), 1.1.11 (`_compat.py`),
+  `adalflow-runtime` and `acme-internal` served from a local index with PyPI's cache headers;
+  root and non-root infected hosts, Poetry and uv virtualenvs under `~/.cache`, system
+  `dist-packages`, a clean host with decoys (`otherlib/_compat.py`, `distutils-precedence.pth`,
+  the real `systemd-timesyncd`, a private `acme-internal`, a harmless `/tmp/.c`), pip and uv
+  caches, three images and a missing one, real pip and uv output for the quarantined project,
+  re-run attempts, the repo scan in bash and zsh, code search against a real org, a wrong org
+  name and a bad token, and nine evidence-review cases judged by fresh agents.
+
+---
+
 ### PHP December 2026 security release — 15 CVEs, 5 critical, PHP 8.2.37 / 8.3.38 / 8.4.29 / 8.5.14 / 8.6.1 (December 17, 2026)
 
 The PHP project fixed the same 15 security advisories on every supported branch. The five
